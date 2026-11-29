@@ -48,7 +48,7 @@ internal static class Json
 
 internal static class RunJson
 {
-    public static JsonObject Describe(RunRecord record)
+    public static JsonObject Describe(RunRecord record, string sessionId)
     {
         BuildResult build = record.Build;
         CommitReport? commit = record.Commit;
@@ -59,6 +59,7 @@ internal static class RunJson
             : "upToDate";
         return new JsonObject
         {
+            ["sessionId"] = sessionId,
             ["status"] = status,
             ["success"] = record.Failure == null && build.Success,
             ["committed"] = record.Committed,
