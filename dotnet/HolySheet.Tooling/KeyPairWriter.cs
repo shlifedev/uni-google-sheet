@@ -5,7 +5,7 @@ namespace HolySheet.Tooling;
 
 public static class KeyPairWriter
 {
-    public const string DefaultFileName = "holysheet.private.key";
+    public const string DefaultFileName = SigningKeys.DefaultFileName;
 
     public static string Create(string path)
     {

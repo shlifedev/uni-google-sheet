@@ -912,7 +912,7 @@ internal static class Commands
 
     public static int Keygen(Arguments arguments, Output console)
     {
-        string path = Path.GetFullPath(arguments.Get("--out") ?? "holysheet.private.key");
+        string path = Path.GetFullPath(arguments.Get("--out") ?? SigningKeys.DefaultFileName);
         if (File.Exists(path) && !arguments.Has("--force"))
         {
             console.Error($"'{path}' already exists. Replacing a key invalidates every client built with the old one. Use --force if that is intended.");

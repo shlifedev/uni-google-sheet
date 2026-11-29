@@ -23,6 +23,7 @@ interface AppState {
   revision: number;
   problemsOpen: boolean;
   notices: Notice[];
+  selectedProfile: string | null | undefined;
 
   setPreferences: (change: Partial<Preferences>) => void;
   setLanguage: (language: Language) => void;
@@ -35,9 +36,10 @@ interface AppState {
   initProject: (dir: string, sample: boolean, unity?: boolean) => Promise<void>;
   closeProject: () => Promise<void>;
   reload: () => Promise<void>;
-  saveConfig: (config: HolySheetConfig) => Promise<ProjectState | null>;
+  saveProfile: (name: string | null, config: HolySheetConfig) => Promise<void>;
+  selectProfile: (name: string | null) => void;
   useProfile: (name: string | null) => Promise<void>;
-  applyState: (state: ProjectState) => void;
+  applyState: (state: ProjectState, selectedProfile?: string | null) => void;
   startRun: (commit: boolean, only?: string[], options?: { offline?: boolean; refreshGoogle?: boolean; copy?: { workbook: string; sheet: string; useLocal: boolean } }) => Promise<void>;
   handleEvent: (event: HostEvent) => void;
   hostRestarted: () => Promise<void>;
@@ -60,7 +62,7 @@ export const useApp = create<AppState>((set, get) => {
   };
 
   const afterOpen = async (state: ProjectState) => {
-    set({ project: state, run: state.lastRun, running: state.running, model: emptyModel, problemsOpen: false });
+    set({ project: state, run: state.lastRun, running: state.running, model: emptyModel, problemsOpen: false, selectedProfile: undefined });
     if (state.configPath) {
       get().setPreferences({ recent: withRecent(get().preferences.recent, state.configPath) });
     }
@@ -82,6 +84,7 @@ export const useApp = create<AppState>((set, get) => {
     revision: 0,
     problemsOpen: false,
     notices: [],
+    selectedProfile: undefined,
 
     setPreferences: (change) => {
       const preferences = { ...get().preferences, ...change };
@@ -123,7 +126,7 @@ export const useApp = create<AppState>((set, get) => {
 
     closeProject: async () => {
       await rpc.close().catch(() => undefined);
-      set({ project: null, running: false, run: null, model: emptyModel, page: "tables", problemsOpen: false });
+      set({ project: null, running: false, run: null, model: emptyModel, page: "tables", problemsOpen: false, selectedProfile: undefined });
     },
 
     reload: async () => {
@@ -145,21 +148,20 @@ export const useApp = create<AppState>((set, get) => {
       }
     },
 
-    saveConfig: async (config) => {
+    saveProfile: async (name, config) => {
       try {
-        const state = await rpc.saveConfig(config);
-        set({ project: state });
-        return state;
+        set({ project: await rpc.saveProfile(name, config) });
       } catch (error) {
         get().notify(message(error));
-        return null;
       }
     },
+
+    selectProfile: (selectedProfile) => set({ selectedProfile }),
 
     useProfile: async (name) => {
       if (get().running) return;
       try {
-        set({ project: await rpc.useProfile(name) });
+        set({ project: await rpc.useProfile(name), selectedProfile: name });
       } catch (error) {
         get().notify(message(error));
         return;
@@ -167,7 +169,7 @@ export const useApp = create<AppState>((set, get) => {
       await get().reload();
     },
 
-    applyState: (state) => set({ project: state }),
+    applyState: (state, selectedProfile) => set(selectedProfile === undefined ? { project: state } : { project: state, selectedProfile }),
 
     startRun: async (commit, only = [], options = {}) => {
       try {

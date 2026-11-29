@@ -11,6 +11,7 @@
     --holysheet-copy-text: #a6a6a6;
     --holysheet-grid-line: rgba(0, 0, 0, 0.3);
     --holysheet-badge: #4a4a4a;
+    --holysheet-chip: #383838;
     --holysheet-accent: #4d8fe0;
     --holysheet-accent-soft: #2e4a6b;
     --holysheet-error: #f0676a;
@@ -25,6 +26,7 @@
     --holysheet-copy-text: #5b6068;
     --holysheet-grid-line: rgba(0, 0, 0, 0.14);
     --holysheet-badge: #e5e6e8;
+    --holysheet-chip: #f2f2f2;
     --holysheet-accent: #2f6fde;
     --holysheet-accent-soft: #e1ebfb;
     --holysheet-error: #d1373b;
@@ -488,36 +490,6 @@
     margin-right: 3px;
 }
 
-.holysheet-profile {
-    margin: 0 0 8px 0;
-}
-
-.holysheet-profile__head {
-    flex-direction: row;
-    align-items: center;
-    min-height: 22px;
-    margin-bottom: 4px;
-    padding: 0 0 0 3px;
-    border-bottom-width: 1px;
-    border-color: var(--holysheet-line);
-}
-
-.holysheet-profile__name {
-    -unity-font-style: bold;
-    margin: 0 6px 0 0;
-    padding: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.holysheet-profile__body {
-    margin-left: 4px;
-    padding-left: 8px;
-    border-left-width: 2px;
-    border-color: var(--holysheet-line);
-}
-
 .holysheet-badge {
     height: 16px;
     margin: 0 4px 0 0;
@@ -535,15 +507,130 @@
     color: var(--holysheet-accent);
 }
 
-.holysheet-profile-add {
+.holysheet-settings {
     flex-direction: row;
+    flex-grow: 1;
+    flex-shrink: 1;
+}
+
+.holysheet-profiles {
+    width: 200px;
+    flex-shrink: 0;
+    border-right-width: 1px;
+    border-right-color: var(--holysheet-line);
+}
+
+.holysheet-profiles__head {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    height: 22px;
+    padding: 0 2px 0 6px;
+    background-color: var(--holysheet-section);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--holysheet-line);
+}
+
+.holysheet-profiles__title {
+    flex-grow: 1;
+    margin: 0;
+    padding: 0;
+    -unity-font-style: bold;
+    -unity-text-align: middle-left;
+}
+
+.holysheet-profile-row {
+    flex-direction: row;
+    align-items: center;
+    height: 20px;
+    padding: 0 4px 0 2px;
+}
+
+.holysheet-profile-row__name {
+    flex-grow: 1;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin: 0 4px 0 0;
+    padding: 0;
+    -unity-text-align: middle-left;
+}
+
+.holysheet-profile-row > .holysheet-badge {
+    flex-shrink: 0;
+    margin: 0 0 0 4px;
+}
+
+.unity-collection-view__item--selected .holysheet-profile-row > .holysheet-badge {
+    background-color: var(--holysheet-chip);
+}
+
+.holysheet-detail {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 240px;
+}
+
+.holysheet-detail__head {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    min-height: 34px;
+    padding: 4px 6px;
+    border-bottom-width: 1px;
+    border-bottom-color: var(--holysheet-line);
+}
+
+.holysheet-detail__title {
+    flex-direction: row;
+    flex-grow: 1;
+    flex-shrink: 1;
     align-items: center;
 }
 
-.holysheet-profile-add > .unity-base-field {
-    flex-grow: 1;
+.holysheet-detail__title--stacked {
+    flex-direction: column;
+    align-items: flex-start;
+}
+
+.holysheet-detail__name {
+    margin: 0 3px;
+    padding: 0;
+    -unity-font-style: bold;
+}
+
+.holysheet-detail__note {
+    margin: 1px 3px 0 3px;
+    padding: 0;
+    font-size: 11px;
+    color: var(--holysheet-dim);
+    white-space: normal;
+}
+
+.holysheet-detail__field {
+    width: 220px;
     flex-shrink: 1;
-    margin-right: 6px;
+    margin: 0 8px 0 0;
+}
+
+.holysheet-detail__button {
+    flex-shrink: 0;
+    margin: 0 0 0 4px;
+    padding: 1px 10px;
+}
+
+.holysheet-detail > .holysheet-detail__error {
+    flex-shrink: 0;
+    margin: 4px 6px 0 6px;
+}
+
+.holysheet-form > .holysheet-detail__notice {
+    margin: 6px;
+}
+
+.holysheet-shell {
+    margin-top: 14px;
 }
 
 .holysheet-empty {

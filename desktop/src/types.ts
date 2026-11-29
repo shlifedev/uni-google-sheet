@@ -99,10 +99,13 @@ export interface SourceState {
 }
 
 export interface ProfileItem {
-  name: string;
+  name: string | null;
   local: boolean;
-  sources: SourceConfig[];
-  states: SourceState[];
+  error: string | null;
+  config: HolySheetConfig | null;
+  sources: SourceState[];
+  keyFileExists: boolean;
+  keyIgnored: boolean;
 }
 
 export interface ProfilesState {
@@ -128,6 +131,7 @@ export interface ProjectState {
   lastRun: RunResult | null;
   diagnostics?: Diagnostic[];
   privateKeyFile?: string;
+  profile?: string;
 }
 
 export type SheetRole = "defines" | "rows" | "columns";

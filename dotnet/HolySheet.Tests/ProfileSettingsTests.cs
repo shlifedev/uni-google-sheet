@@ -1,5 +1,6 @@
 using HolySheet.Core;
 using HolySheet.Core.Config;
+using HolySheet.Core.Output;
 
 namespace HolySheet.Tests;
 
@@ -562,5 +563,28 @@ public partial class ProfileTests
         Assert.Equal("local:Dev", cache.Profile);
         Assert.Equal(SheetCache.HashManifest("manifest"), cache.ManifestHash);
         Assert.Equal("Item", cache.Workbooks.Single().Sheets.Single().Name);
+    }
+
+    [Fact]
+    public void A_profile_names_its_key_file_after_itself_and_Default_keeps_the_plain_name()
+    {
+        Assert.Equal("holysheet.private.key", SigningKeys.FileNameFor(null));
+        Assert.Equal("holysheet.Dev.private.key", SigningKeys.FileNameFor("Dev"));
+        Assert.Equal(SigningKeys.DefaultFileName, SigningKeys.FileNameFor(null));
+    }
+
+    [Fact]
+    public void A_new_profile_takes_the_first_ProfileN_that_neither_store_holds()
+    {
+        HolySheetConfig config = TopLevel();
+        var local = new LocalProfiles();
+        Assert.Equal("Profile1", ProfileSelection.FreeName(config, local));
+
+        config.Profiles["Profile1"] = Sections("""{ "sources": [ { "type": "csv", "path": "A" } ] }""");
+        local.Profiles["Profile3"] = Sections("""{ "sources": [ { "type": "csv", "path": "B" } ] }""");
+        Assert.Equal("Profile2", ProfileSelection.FreeName(config, local));
+
+        local.Profiles["Profile2"] = Sections("""{ "sources": [ { "type": "csv", "path": "C" } ] }""");
+        Assert.Equal("Profile4", ProfileSelection.FreeName(config, local));
     }
 }

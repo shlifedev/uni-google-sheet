@@ -36,7 +36,6 @@
     "The language of this app. Kept for you only.": "이 앱의 언어. 나에게만 적용됩니다.",
     "The private key file is not there; builds cannot sign until it is.": "개인 키 파일이 없습니다. 파일이 생길 때까지 빌드는 서명할 수 없습니다.",
     "The private key is not in .gitignore.": "개인 키가 .gitignore에 없습니다.",
-    "The private key was written to holysheet.private.key. It must not be committed.\n\nAdd it to .gitignore?": "개인 키를 holysheet.private.key에 저장했습니다. 커밋하면 안 됩니다.\n\n.gitignore에 추가할까요?",
     "Use output folders for a Unity project (Assets/…)": "Unity 프로젝트용 출력 폴더 사용 (Assets/…)",
     "Write generated code and data.": "코드와 데이터를 생성해 씁니다.",
     "signature": "서명",

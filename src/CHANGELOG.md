@@ -27,8 +27,9 @@ A rewrite, under a new name: UniGoogleSheets (UGS) is now HolySheet. Nothing fro
   `holysheet profile` lists, uses, adds and removes them; `--profile` and `HOLYSHEET_PROFILE` pick one for a run, and
   `build`, `check`, `watch`, `push` and `verify` read all of its settings. A partial build refuses to run after a build
   under another profile instead of mixing the sheets of both.
-  The Unity window and the desktop app do the same without a terminal: a `Profiles` section in Settings creates,
-  edits and removes profiles, and a dropdown next to the page tabs picks the one builds read.
+  The Unity window and the desktop app do the same without a terminal, as Addressables profiles do: the Settings page
+  lists the profiles on the left and shows the selected one's whole settings on the right, where it can be edited,
+  renamed and removed, and the `Profile: <name>` menu next to the page tabs picks the one builds read.
 - Push: `holysheet push` writes snapshot CSV edits back into Google Sheets. Per tab it compares the last sync, the
   snapshot and Google, merges cell by cell, and stops before any write on a conflict (`--force` lets the snapshot
   win, `--dry-run` writes nothing). An online read now stops when the snapshot holds edits that Google lacks;

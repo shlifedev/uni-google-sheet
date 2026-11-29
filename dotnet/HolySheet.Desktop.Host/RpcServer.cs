@@ -104,7 +104,7 @@ public sealed class RpcServer
             "project.init" => Sync(Project.Init(Required(parameters, "dir"), Bool(parameters, "sample"), parameters["unity"]?.GetValue<bool?>())),
             "project.close" => Sync(Project.Close()),
             "profile.use" => Sync(Project.UseProfile(Optional(parameters, "name"))),
-            "profile.add" => Sync(Project.AddProfile(Required(parameters, "name"), Bool(parameters, "local"), Optional(parameters, "from"))),
+            "profile.add" => Sync(Project.AddProfile(Optional(parameters, "name"), Bool(parameters, "local"), Optional(parameters, "from"))),
             "profile.rename" => Sync(Project.RenameProfile(Required(parameters, "name"), Required(parameters, "to"))),
             "profile.remove" => Sync(Project.RemoveProfile(Required(parameters, "name"))),
             "profile.save" => Sync(Project.SaveProfile(Optional(parameters, "name"), parameters["config"] as JsonObject ?? throw new RpcException(RpcException.InvalidParams, "'config' must be an object."))),

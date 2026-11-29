@@ -928,9 +928,85 @@ select.field {
 }
 
 .settings {
+  display: flex;
   height: 100%;
-  overflow: auto;
+  overflow: hidden;
   background: var(--surface);
+}
+
+.settings-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.profile-pane {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 220px;
+  border-right: 1px solid var(--border);
+}
+
+.profile-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 24px;
+  padding: 0 3px 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.profile-pane-head .title {
+  flex: 1 1 auto;
+}
+
+.profile-list {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 2px 0;
+  outline: none;
+}
+
+.profile-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px 0 8px;
+  white-space: nowrap;
+}
+
+.profile-row .name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.profile-row:hover {
+  background: var(--surface-3);
+}
+
+.profile-row.selected {
+  background: var(--selection-inactive);
+}
+
+.profile-list:focus .profile-row.selected,
+.profile-list:focus-within .profile-row.selected {
+  background: var(--selection);
+}
+
+.profile-row.selected .badge {
+  background: var(--surface);
+}
+
+.profile-detail {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .settings-inner {
@@ -1023,41 +1099,54 @@ select.field {
   font-size: 11px;
 }
 
-.profile-block {
-  margin-bottom: 10px;
-}
-
 .profile-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
-  padding: 0 0 0 4px;
+  flex: none;
+  min-height: 36px;
+  padding: 4px 10px;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 6px;
 }
 
-.profile-head .name {
+.profile-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.profile-title.stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.profile-title .name {
   font-weight: 600;
 }
 
-.profile-body {
-  padding-left: 10px;
-  border-left: 2px solid var(--border);
-  margin-left: 4px;
+.profile-title .note {
+  font-size: 11px;
+}
+
+.name-field {
+  flex: 0 1 220px;
 }
 
 .profile-warning {
   margin: 0 0 6px 2px;
 }
 
-.profile-empty {
-  margin: 0 0 8px 2px;
+.profile-error {
+  flex: none;
+  margin: 4px 10px 0;
+  font-size: 11px;
 }
 
-.profile-error {
-  margin: 0 0 0 2px;
-  font-size: 11px;
+.shell-section {
+  margin-top: 16px;
 }
 
 .error-text {
@@ -1150,6 +1239,11 @@ select.field {
 .callout.error {
   border-color: var(--error);
   background: var(--error-soft);
+}
+
+.callout.warning {
+  border-color: var(--warning);
+  background: var(--warning-soft);
 }
 
 .menu {

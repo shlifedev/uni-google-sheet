@@ -422,10 +422,11 @@ A name is looked up in the local profiles first, then in `holysheet.json`. An un
 names that exist. `build`, `check`, `watch` and `push` print `profile: <name> (local)` or `profile: <name> (config)`,
 and `--json` adds a `profile` member. The Unity window and the desktop app follow steps 2 to 5.
 
-Both can also create, pick and remove profiles without a terminal. Settings has a `Profiles` section, right after
-`Sources`, where each profile keeps its own source cards and can be kept in `holysheet.json` (`Shared`) or in
-`.holysheet/local` (`Local`). A dropdown right after the page tabs picks the profile builds read and saves the choice
-to the local file; `HOLYSHEET_PROFILE` locks it.
+Both can also create, pick, rename and remove profiles without a terminal, the way Addressables profiles work. The
+Settings page lists the profiles on the left (`Default` first, then the others; `Shared` ones live in `holysheet.json`,
+`Local` ones in `.holysheet/local`) and shows the selected profile's whole settings on the right; `+` copies the
+selected profile. The `Profile: <name>` menu right after the page tabs picks the profile builds read and saves the
+choice to the local file; `HOLYSHEET_PROFILE` locks it.
 
 ```
 holysheet profile                                       list the profiles; * marks the active one and says why
@@ -455,8 +456,8 @@ and names the profile. A run that picks no profile reports it too, as it does a 
 another profile does not. `build --only` takes the sheets it does not read again from the
 last build, so it refuses to run after a build under another profile: run a full build first.
 
-The `Sources` section of Settings always shows the top-level `sources`; each profile is edited in its own block under
-`Profiles`. A new profile there starts as a copy of `Sources`.
+Editing a profile in Settings saves every section into it, so a profile made there is a full copy. Editing `Default`
+saves the top level and leaves `profile` and `profiles` alone.
 
 A service account cannot copy a spreadsheet that lives in a personal Drive: Google answers "Service Accounts do not
 have storage quota". Make the copy as a person in Drive (or with another tool), share it with the service account, and

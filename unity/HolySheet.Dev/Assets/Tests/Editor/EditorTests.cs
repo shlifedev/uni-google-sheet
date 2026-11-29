@@ -643,14 +643,32 @@ namespace HolySheet.Dev.Tests
                 CollectionAssert.AreEqual(new[] { true, false }, root.Query<UnityEditor.UIElements.ToolbarToggle>(className: "holysheet-tab").ToList().Select(tab => tab.value).ToArray(), "Problems open on the Tables page.");
                 Assert.AreEqual("No problems.", root.Q(className: "holysheet-problems").Q<Label>(className: "holysheet-empty").text);
 
+                var profileMenu = root.Q<UnityEditor.UIElements.ToolbarMenu>(className: "holysheet-profile-menu");
+                Assert.AreEqual("Profile: Default", profileMenu.text);
                 window.SelectPage("Settings");
-                Assert.AreEqual(6, root.Query<Foldout>(className: "holysheet-section").ToList().Count);
+                Assert.AreEqual(5, root.Query<Foldout>(className: "holysheet-section").ToList().Count);
+                CollectionAssert.AreEqual(new[] { "Sources", "Output", "Sheet and build options" },
+                    root.Query<Foldout>(className: "holysheet-section").ToList().Select(section => section.text).Take(3).ToArray());
+                Assert.AreEqual("Editor", root.Query<Foldout>(className: "holysheet-section").Last().text);
+                StringAssert.StartsWith("Signing", root.Query<Foldout>(className: "holysheet-section").ToList()[3].text);
                 Assert.AreEqual(HolySheetProject.LoadConfig().Sources.Count, root.Query(className: "holysheet-card").ToList().Count);
                 Assert.IsNotNull(root.Query<DropdownField>().ToList().FirstOrDefault(field => field.label == "Language"));
+                Assert.AreEqual("Profiles", root.Q<Label>(className: "holysheet-profiles__title").text);
+                Assert.IsNotNull(root.Q<Button>(className: "holysheet-profiles__add"));
+                ListView profileList = root.Q<ListView>();
+                Assert.AreEqual(1 + HolySheetProject.LoadConfig().Profiles.Count, profileList.itemsSource.Count, "Default first, then the shared profiles.");
+                Assert.AreEqual(0, profileList.selectedIndex, "The page opens with the active profile selected.");
+                Assert.AreEqual("Default", root.Q<Label>(className: "holysheet-detail__name").text);
+                Assert.AreEqual("The top level of holysheet.json. It is always there.", root.Q<Label>(className: "holysheet-detail__note").text);
+                Assert.AreEqual("Use this profile", root.Q(className: "holysheet-detail__head").Query<Button>().ToList().First().text);
+                Assert.IsFalse(root.Q(className: "holysheet-detail__head").Query<Button>().ToList().First().enabledSelf, "Default is the active profile.");
+                Assert.IsNull(root.Q(className: "holysheet-detail__head").Q<TextField>(), "Default has no name field.");
 
                 HolySheetText.Override = HolySheetLanguage.Korean;
                 window.SelectPage("Settings");
                 Assert.AreEqual("소스", root.Query<Foldout>(className: "holysheet-section").First().text);
+                Assert.AreEqual("프로필: 기본", profileMenu.text);
+                Assert.AreEqual("기본", root.Q<Label>(className: "holysheet-detail__name").text);
                 StringAssert.StartsWith($"검사 완료 · 테이블 {DemoTables.Definition.Tables.Length}개", root.Q<Label>(className: "holysheet-status").text);
                 window.SelectPage("Tables");
                 Assert.AreEqual("문제가 없습니다.", root.Q<Label>(className: "holysheet-problems-bar__text").text);

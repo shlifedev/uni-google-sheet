@@ -225,9 +225,18 @@ public sealed class DesktopProject
     public JsonObject UseProfile(string? name) =>
         EditProfiles((config, local, diagnostics) => ProfileEdits.Use(config, local, name, diagnostics));
 
-    public JsonObject AddProfile(string name, bool isLocal, string? from) =>
-        EditProfiles((config, local, diagnostics) => ProfileSelection.SettingsOf(config, local, from, diagnostics) is { } settings
-            && ProfileEdits.Add(config, local, name, isLocal, ProfileConfig.FromSettings(settings), diagnostics));
+    public JsonObject AddProfile(string? name, bool isLocal, string? from)
+    {
+        string? added = null;
+        JsonObject state = EditProfiles((config, local, diagnostics) =>
+        {
+            added = name ?? ProfileSelection.FreeName(config, local);
+            return ProfileSelection.SettingsOf(config, local, from, diagnostics) is { } settings
+                && ProfileEdits.Add(config, local, added, isLocal, ProfileConfig.FromSettings(settings), diagnostics);
+        });
+        state["profile"] = added;
+        return state;
+    }
 
     public JsonObject RenameProfile(string name, string to) =>
         EditProfiles((config, local, diagnostics) => ProfileEdits.Rename(config, local, name, to, diagnostics));
@@ -429,7 +438,7 @@ public sealed class DesktopProject
     {
         string? path = null;
         JsonObject state = EditProfiles((config, local, diagnostics) => EditSettings(config, local, profile, diagnostics,
-            settings => path = KeyPairWriter.CreateForConfig(settings, profile == null ? KeyPairWriter.DefaultFileName : $"holysheet.{profile}.private.key")));
+            settings => path = KeyPairWriter.CreateForConfig(settings, SigningKeys.FileNameFor(profile))));
         state["privateKeyFile"] = path;
         return state;
     }

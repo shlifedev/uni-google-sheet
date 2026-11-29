@@ -25,15 +25,22 @@ Do not finish a UI task with only one shell changed and the other left for later
 **Structure and order**
 
 - Pages: `Tables`, then `Settings`.
-- The toolbar shows page tabs, the profile menu (when a profile exists or the selection has an error), status,
-  `Check`, `Build all`, then `Build selection (n)`.
+- The toolbar shows page tabs, the profile menu (whenever a config is loaded, labelled `Profile: <name>`, the Default
+  profile reads `Default`), status, `Check`, `Build all`, then `Build selection (n)`.
   The desktop app adds the project name and its menu at the far left, and nothing else.
 - A single Google tab has local copy controls in its tree context menu and shows its last download time while pinned.
 - Tables page: the tree with its search on the left and the selection line under it; on the right the caption with
   the `View` menu, the find bar, the grid; the problems bar and panel under the grid.
-- Settings sections, in this order and open or closed by default as here: `Sources` (open), `Profiles` (open when at least one profile exists), `Output` (open),
-  `Sheet and build options` (closed), `Signing (…)` (closed), then the shell's own section, open: `Editor` in Unity,
-  `App` on the desktop.
+- Settings is two columns. Left: the `Profiles` header with its `+` button, then one row per profile, `Default` first,
+  each with a `Local` badge when kept in `.holysheet/local` and an `Active` badge on the profile builds read. Right: the
+  header of the selected profile (the name, `Shared` or `Local`, `Active`, `Use this profile`, `Remove`; `Default` shows
+  its name and a note instead of a name field and has no `Remove`), then the selected profile's whole settings.
+- A profile is a whole set of settings. The right column shows its sections in this order, open or closed by default as
+  here: `Sources` (open), `Output` (open), `Sheet and build options` (closed), `Signing (…)` (closed). Under them, set
+  apart, the shell's own section, open: `Editor` in Unity, `App` on the desktop. It belongs to no profile and does not
+  change with the selection.
+- Selecting a row only changes what the right column shows. `Use this profile` and the toolbar menu change what builds
+  read, and the toolbar menu also selects that row. Settings opens on the active profile.
 - Fields inside a section keep the same order and the same labels.
 
 **Words**
@@ -100,10 +107,12 @@ color. Color appears only where it carries meaning: problems, column types, the 
 | Data view | `ShowPreview`, `ShowEnumPreview`, `Header`, `SetViewStyle` | `components/Preview.tsx`, `DataGrid.tsx` |
 | Sorting | `SortRows`, `CompareNatural` | `lib/sort.ts` |
 | Problems | `BuildProblems`, `BuildProblemsBar`, `BindProblemRow` | `components/Problems.tsx` |
-| Settings | `BuildSettings`, `BuildSource`, `BuildSigning`, `Section` | `components/SettingsPage.tsx`, `lib/config.ts` |
-| Profiles section | `BuildProfiles`, `BuildProfile`, `AddProfile`, `RemoveProfile`, `SaveLocal` | `ProfilesSection` in `SettingsPage.tsx`; `profile.*` in `rpc.ts`, `RpcServer.cs`, `DesktopProject.cs` |
-| Profile rules | `ProfileSelection.List`, `ProfileEdits` (`src/Editor/Core/Config/Profiles.cs`) | the same code, through the host methods `profile.use`, `profile.add`, `profile.remove`, `profile.save` |
+| Settings | `BuildSettings`, `AddProfileSections`, `BuildSource`, `BuildSigning`, `Section` | `components/SettingsPage.tsx` (`SettingsPage`, `ProfileSections`), `lib/config.ts` |
+| Profile list and header | `BuildProfileList`, `BuildProfileHeader`, `ChooseProfile`, `SelectProfile`, `AddProfile`, `RenameProfile`, `RemoveProfile` | `ProfileList`, `ProfileHeader`, `NameField` in `SettingsPage.tsx`; `lib/profiles.ts` `shownProfile`; `selectedProfile` in `store.ts` |
+| Saving the selected profile | `Save` (Default to holysheet.json, another profile through `ProfileEdits.Replace`), `SaveStores` | `saveProfile` in `store.ts`, `profile.save` |
+| Profile rules | `ProfileSelection.List`, `FreeName`, `SettingsOf`, `ProfileEdits`, `SigningKeys.FileNameFor` (`src/Editor/Core/Config/Profiles.cs`, `Core/Output/Outputs.cs`) | the same code, through the host methods `profile.use`, `profile.add`, `profile.rename`, `profile.remove`, `profile.save` and the `signing.*` methods with a `profile` |
 | Shell-only section | `BuildEditorSettings` | the `App` section of `SettingsPage.tsx` |
+| Selection and signing | the window holds `_selectedProfile` and `_settings`; signing acts on `_settings` | `selectedProfile` in `store.ts`; `rpc.ts` passes it as `profile` |
 
 Paths in the desktop column are under `desktop/src/` unless they start with `src/Editor`.
 

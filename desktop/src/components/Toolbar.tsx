@@ -4,7 +4,6 @@ import { Count, F, T } from "../i18n";
 import { shortcut } from "../lib/actions";
 import { showMenuBelow } from "./Menu";
 import { Chevron, MenuIcon } from "./Icons";
-import { showSettingsSection } from "./SettingsPage";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { RunResult } from "../types";
 
@@ -65,21 +64,14 @@ export function Toolbar() {
   const profileMenu = (element: HTMLElement) => {
     if (!profiles) return;
     showMenuBelow(element, [
-      { label: T("Default sources"), checked: profiles.active === null, disabled: fixed, action: () => void useProfile(null) },
       ...profiles.items.map((item) => ({
-        label: item.name,
+        label: item.name ?? T("Default"),
         checked: item.name === profiles.active,
         disabled: fixed,
         action: () => void useProfile(item.name),
       })),
       { separator: true },
-      {
-        label: T("Manage profiles…"),
-        action: () => {
-          showSettingsSection("profiles");
-          setPage("settings");
-        },
-      },
+      { label: T("Manage profiles…"), action: () => setPage("settings") },
     ]);
   };
 
@@ -101,14 +93,14 @@ export function Toolbar() {
           {T("Settings")}
         </button>
       </div>
-      {profiles && (profiles.items.length > 0 || profiles.error) ? (
+      {profiles ? (
         <button
           className={`button profile-menu ${profiles.error ? "bad" : ""}`}
-          title={fixed ? T("HOLYSHEET_PROFILE picks the profile. Unset it to pick here.") : (profiles.error ?? T("Pick the profile whose sources builds read."))}
+          title={fixed ? T("HOLYSHEET_PROFILE picks the profile. Unset it to pick here.") : (profiles.error ?? T("Pick the profile whose settings builds read."))}
           disabled={running}
           onClick={(event) => profileMenu(event.currentTarget)}
         >
-          <span className="ellipsis">{profiles.active ?? T("Default sources")}</span>
+          <span className="ellipsis">{F("Profile: {0}", profiles.active ?? T("Default"))}</span>
           <span className="caret">
             <Chevron />
           </span>

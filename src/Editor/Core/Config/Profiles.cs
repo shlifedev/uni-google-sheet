@@ -187,6 +187,8 @@ namespace HolySheet.Core.Config
 
         public const string ReservedName = "Default";
 
+        public const string NewNamePrefix = "Profile";
+
         public static bool IsValidName(string name) =>
             name.Length > 0 && name.All(character => char.IsLetterOrDigit(character) || character is '-' or '_' or '.');
 
@@ -226,6 +228,18 @@ namespace HolySheet.Core.Config
 
         public static IReadOnlyList<string> Names(HolySheetConfig config, LocalProfiles local) =>
             local.Profiles.Keys.Concat(config.Profiles.Keys).Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToList();
+
+        public static string FreeName(HolySheetConfig config, LocalProfiles local)
+        {
+            IReadOnlyList<string> taken = Names(config, local);
+            int number = 1;
+            while (taken.Contains(NewNamePrefix + number))
+            {
+                number++;
+            }
+
+            return NewNamePrefix + number;
+        }
 
         public static ProfileListing List(HolySheetConfig config, LocalProfiles local) =>
             List(config, local, System.Environment.GetEnvironmentVariable(EnvironmentVariable));

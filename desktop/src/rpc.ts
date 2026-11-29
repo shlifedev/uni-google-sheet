@@ -6,7 +6,6 @@ import type {
   Preview,
   ProjectState,
   RunResult,
-  SourceConfig,
   TableModel,
   HolySheetConfig,
   VerifyReport,
@@ -43,11 +42,11 @@ export const rpc = {
   state: () => call<ProjectState>("project.state"),
   init: (dir: string, sample: boolean, unity?: boolean) => call<ProjectState>("project.init", { dir, sample, unity }),
   close: () => call<ProjectState>("project.close"),
-  saveConfig: (config: HolySheetConfig) => call<ProjectState>("config.save", { config }),
   useProfile: (name: string | null) => call<ProjectState>("profile.use", { name }),
-  addProfile: (name: string, local: boolean) => call<ProjectState>("profile.add", { name, local }),
+  addProfile: (name: string | null, local: boolean, from: string | null) => call<ProjectState>("profile.add", { name, local, from }),
+  renameProfile: (name: string, to: string) => call<ProjectState>("profile.rename", { name, to }),
   removeProfile: (name: string) => call<ProjectState>("profile.remove", { name }),
-  saveProfile: (name: string, sources: SourceConfig[]) => call<ProjectState>("profile.save", { name, sources }),
+  saveProfile: (name: string | null, config: HolySheetConfig) => call<ProjectState>("profile.save", { name, config }),
   run: (commit: boolean, offline: boolean, only: string[] = [], refreshGoogle = false) =>
     call<RunResult>("run", { commit, offline, only, refreshGoogle }),
   localCopy: (params: { workbook: string; sheet: string; useLocal: boolean }) => call<RunResult>("source.localCopy", params),
@@ -57,10 +56,10 @@ export const rpc = {
   locateProblem: (location: string, workbook?: string, sheet?: string) =>
     call<Located>("problem.locate", { location, workbook: workbook ?? null, sheet: sheet ?? null }),
   toProjectPath: (path: string) => call<{ path: string; inside: boolean }>("path.toProject", { path }),
-  createKeyPair: () => call<ProjectState>("signing.createKeyPair"),
-  ignoreKey: () => call<ProjectState>("signing.ignoreKey"),
-  stopSigning: () => call<ProjectState>("signing.stop"),
-  verify: (dataDir?: string) => call<VerifyReport>("signing.verify", { dataDir: dataDir ?? null }),
+  createKeyPair: (profile: string | null) => call<ProjectState>("signing.createKeyPair", { profile }),
+  ignoreKey: (profile: string | null) => call<ProjectState>("signing.ignoreKey", { profile }),
+  stopSigning: (profile: string | null) => call<ProjectState>("signing.stop", { profile }),
+  verify: (profile: string | null, dataDir?: string) => call<VerifyReport>("signing.verify", { profile, dataDir: dataDir ?? null }),
 };
 
 export type HostEvent =

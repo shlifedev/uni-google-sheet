@@ -162,6 +162,25 @@ public sealed class DesktopHostTests : IDisposable
     }
 
     [Fact]
+    public async Task profile_add_with_no_name_takes_the_first_free_ProfileN_and_says_which()
+    {
+        await InitSample();
+
+        JsonObject first = await Call("profile.add", new JsonObject { ["name"] = null, ["local"] = false });
+        Assert.Equal("Profile1", first["profile"]!.GetValue<string>());
+        Assert.Equal(["Profile1"], Names(first));
+
+        await Call("profile.add", new JsonObject { ["name"] = "Profile2", ["local"] = true });
+        JsonObject third = await Call("profile.add", new JsonObject { ["local"] = true, ["from"] = "Profile2" });
+        Assert.Equal("Profile3", third["profile"]!.GetValue<string>());
+        Assert.True(Item(third, "Profile3")["local"]!.GetValue<bool>());
+
+        await Call("profile.remove", new JsonObject { ["name"] = "Profile1" });
+        JsonObject again = await Call("profile.add", new JsonObject { ["local"] = false });
+        Assert.Equal("Profile1", again["profile"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task profile_add_rejects_a_bad_taken_or_reserved_name_with_the_engine_message_and_writes_nothing()
     {
         await InitSample();

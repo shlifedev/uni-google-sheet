@@ -149,7 +149,11 @@ namespace HolySheet.Core.Output
 
     public static class SigningKeys
     {
+        public const string DefaultFileName = "holysheet.private.key";
+
         private const string PrivateHeader = "holysheet-private-key 1";
+
+        public static string FileNameFor(string? profile) => profile == null ? DefaultFileName : $"holysheet.{profile}.private.key";
 
         public static (string PrivateKey, string PublicKey) Generate(int bits = 2048)
         {
