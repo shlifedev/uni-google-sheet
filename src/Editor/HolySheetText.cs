@@ -193,6 +193,7 @@ namespace HolySheet.Editor
             ["A new profile starts as a copy of the selected one."] = "새 프로필은 고른 프로필의 복사본으로 시작합니다.",
             ["Use this profile"] = "이 프로필 사용",
             ["Builds read this profile from now on."] = "이제부터 빌드가 이 프로필을 읽습니다.",
+            ["Double-click to use this profile."] = "더블클릭하면 이 프로필을 사용합니다.",
             ["Remove this profile"] = "이 프로필 지우기",
             ["Remove the profile '{0}'? Its settings are removed with it."] = "'{0}' 프로필을 지울까요? 이 프로필의 설정도 함께 지워집니다.",
             ["Remove"] = "지우기",

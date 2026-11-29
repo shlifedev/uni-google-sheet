@@ -6,7 +6,7 @@ import { F, T, systemLanguage, type Language } from "../i18n";
 import { openTarget, reveal } from "../lib/actions";
 import type { Theme } from "../lib/settings";
 import { csvBackends, edit, extractGoogleId, formatTabs, headerLayouts, optional, parseTabs } from "../lib/config";
-import { shownProfile } from "../lib/profiles";
+import { canUseProfile, shownProfile } from "../lib/profiles";
 import type { AuthType, SourceConfig, SourceState, HolySheetConfig, ProfileItem, ProfilesState, ProjectState, VerifyReport } from "../types";
 import { NodeIcon, Chevron, CloseIcon, PlusIcon } from "./Icons";
 import { showMenuBelow } from "./Menu";
@@ -155,7 +155,7 @@ export function SettingsPage() {
   const config = shown.config;
   const name = shown.name;
   const active = name === profiles.active;
-  const canUse = !active && !running && profiles.selectedBy !== "environment";
+  const canUse = canUseProfile(profiles, name, running);
 
   const save = (change: (next: HolySheetConfig) => void) => {
     if (config) void saveProfile(name, edit(config, change));
@@ -325,7 +325,7 @@ function fileName(path: string | undefined): string {
 }
 
 function ProfileList({ profiles, shown, onAdd }: { profiles: ProfilesState; shown: ProfileItem; onAdd: (local: boolean) => void }) {
-  const { selectProfile } = useApp();
+  const { selectProfile, useProfile, running } = useApp();
   const addMenu = (element: HTMLElement) =>
     showMenuBelow(element, [
       { label: T("Shared (holysheet.json)"), action: () => onAdd(false) },
@@ -368,7 +368,11 @@ function ProfileList({ profiles, shown, onAdd }: { profiles: ProfilesState; show
             role="option"
             aria-selected={item.name === shown.name}
             className={`profile-row ${item.name === shown.name ? "selected" : ""}`}
+            title={T("Double-click to use this profile.")}
             onClick={() => selectProfile(item.name)}
+            onDoubleClick={() => {
+              if (canUseProfile(profiles, item.name, running)) void useProfile(item.name);
+            }}
           >
             <span className="name ellipsis">{item.name ?? T("Default")}</span>
             {item.local && <span className="badge" title={T("Kept in .holysheet/local, which git ignores. Only this checkout has it.")}>{T("Local")}</span>}

@@ -39,8 +39,9 @@ Do not finish a UI task with only one shell changed and the other left for later
   here: `Sources` (open), `Output` (open), `Sheet and build options` (closed), `Signing (…)` (closed). Under them, set
   apart, the shell's own section, open: `Editor` in Unity, `App` on the desktop. It belongs to no profile and does not
   change with the selection.
-- Selecting a row only changes what the right column shows. `Use this profile` and the toolbar menu change what builds
-  read, and the toolbar menu also selects that row. Settings opens on the active profile.
+- Selecting a row only changes what the right column shows. `Use this profile`, a double click on a row and the toolbar
+  menu change what builds read, and the toolbar menu also selects that row. A double click does nothing where
+  `Use this profile` is disabled. Settings opens on the active profile.
 - Fields inside a section keep the same order and the same labels.
 
 **Words**

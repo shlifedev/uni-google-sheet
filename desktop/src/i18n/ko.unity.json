@@ -69,6 +69,7 @@
   "Defines {0}.": "{0}을(를) 정의합니다.",
   "Does not match the manifest: ": "매니페스트와 다름: ",
   "Double-click a problem to open its file. Right-click to copy it.": "문제를 더블클릭하면 그 파일이 열리고, 우클릭하면 복사할 수 있습니다.",
+  "Double-click to use this profile.": "더블클릭하면 이 프로필을 사용합니다.",
   "Download again from Google": "Google에서 다시 받기",
   "Editor": "에디터",
   "Enum": "Enum",

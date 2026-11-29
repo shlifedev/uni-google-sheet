@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shownProfile } from "../lib/profiles";
+import { canUseProfile, shownProfile } from "../lib/profiles";
 import type { ProfileItem, ProfilesState } from "../types";
 
 function item(name: string | null): ProfileItem {
@@ -28,5 +28,19 @@ describe("shownProfile", () => {
 
   it("falls back to Default when the active profile is missing too", () => {
     expect(shownProfile(state("Gone", ["Dev"]), undefined).name).toBeNull();
+  });
+});
+
+describe("canUseProfile", () => {
+  it("lets any profile but the active one be used", () => {
+    expect(canUseProfile(state("Dev", ["Dev", "Mine"]), "Mine", false)).toBe(true);
+    expect(canUseProfile(state("Dev", ["Dev", "Mine"]), null, false)).toBe(true);
+    expect(canUseProfile(state("Dev", ["Dev", "Mine"]), "Dev", false)).toBe(false);
+    expect(canUseProfile(state(null, ["Dev"]), null, false)).toBe(false);
+  });
+
+  it("refuses while a run is going or when HOLYSHEET_PROFILE picks the profile", () => {
+    expect(canUseProfile(state("Dev", ["Dev", "Mine"]), "Mine", true)).toBe(false);
+    expect(canUseProfile({ ...state("Dev", ["Dev", "Mine"]), selectedBy: "environment" }, "Mine", false)).toBe(false);
   });
 });

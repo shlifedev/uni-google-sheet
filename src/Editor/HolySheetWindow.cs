@@ -2734,13 +2734,26 @@ namespace HolySheet.Editor
                     break;
                 }
             };
+            list.itemsChosen += _ =>
+            {
+                int index = list.selectedIndex;
+                if (_config == null || index < 0 || index >= rows.Count)
+                {
+                    return;
+                }
+
+                if (CanUseProfile(ProfileSelection.List(_config, _local), rows[index]))
+                {
+                    UseProfile(rows[index]);
+                }
+            };
             pane.Add(list);
             return pane;
         }
 
         private static VisualElement MakeProfileRow()
         {
-            var row = new VisualElement();
+            var row = new VisualElement { tooltip = T("Double-click to use this profile.") };
             row.AddToClassList("holysheet-profile-row");
             var name = new Label();
             name.AddToClassList("holysheet-profile-row__name");
@@ -2873,8 +2886,11 @@ namespace HolySheet.Editor
 
         private void RefreshUseProfile(ProfileListing listing)
         {
-            _useProfileButton?.SetEnabled(listing.Active != _selectedProfile && !HolySheetProject.IsRunning && listing.SelectedBy != ProfileSelectedBy.Environment);
+            _useProfileButton?.SetEnabled(CanUseProfile(listing, _selectedProfile));
         }
+
+        private static bool CanUseProfile(ProfileListing listing, string? name) =>
+            listing.Active != name && !HolySheetProject.IsRunning && listing.SelectedBy != ProfileSelectedBy.Environment;
 
         private void ShowProfileError(string? text)
         {
