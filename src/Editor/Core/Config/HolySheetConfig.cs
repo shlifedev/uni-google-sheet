@@ -50,7 +50,7 @@ namespace HolySheet.Core.Config
         public string? Command { get; set; }
     }
 
-    public sealed record GoogleSheetRef(string Name, long Gid);
+    public sealed record GoogleSheetRef(string Name, long Gid, int Rows = 0, int Columns = 0);
 
     public sealed class SourceConfig
     {

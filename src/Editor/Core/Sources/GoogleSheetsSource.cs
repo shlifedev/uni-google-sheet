@@ -78,7 +78,9 @@ namespace HolySheet.Core.Sources
         }
 
         private const int MaxConcurrentDownloads = 4;
-        private const string Scopes = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/spreadsheets.readonly";
+        internal const string ScopePrefix = "https://www.googleapis.com/auth/";
+        internal const string ReadScopes = ScopePrefix + "drive.readonly " + ScopePrefix + "spreadsheets.readonly";
+        internal const string PushScopes = ScopePrefix + "drive.readonly " + ScopePrefix + "spreadsheets";
 
         private readonly GoogleEndpoints _endpoints;
 
@@ -93,6 +95,14 @@ namespace HolySheet.Core.Sources
         internal long? KnownVersion { get; set; }
 
         internal bool RefreshGoogle { get; init; }
+
+        internal bool DiscardLocal { get; init; }
+
+        internal string Scopes { get; init; } = ReadScopes;
+
+        private bool Writing => Scopes != ReadScopes;
+
+        private string ScopeNames => Scopes.Replace(ScopePrefix, "");
 
         public async Task<IReadOnlyList<Workbook>> LoadAsync(DiagnosticBag diagnostics, CancellationToken cancellationToken)
         {
@@ -276,7 +286,7 @@ namespace HolySheet.Core.Sources
 
         private const int RangesPerRequest = 50;
 
-        private async Task<List<(string Name, string Text)>> FetchBatchAsync(HttpClient client, string id, List<string> tabs, string? apiKey, string? bearer, CancellationToken cancellationToken)
+        internal async Task<List<(string Name, string Text)>> FetchBatchAsync(HttpClient client, string id, List<string> tabs, string? apiKey, string? bearer, CancellationToken cancellationToken)
         {
             var result = new List<(string Name, string Text)>(tabs.Count);
             for (int start = 0; start < tabs.Count; start += RangesPerRequest)
@@ -459,9 +469,9 @@ namespace HolySheet.Core.Sources
             return workbook;
         }
 
-        private async Task<(string Title, List<GoogleSheetRef> Tabs)> ListTabsAsync(HttpClient client, string id, string? apiKey, string? bearer, CancellationToken cancellationToken)
+        internal async Task<(string Title, List<GoogleSheetRef> Tabs)> ListTabsAsync(HttpClient client, string id, string? apiKey, string? bearer, CancellationToken cancellationToken)
         {
-            string url = $"{_endpoints.SheetsApi}/v4/spreadsheets/{Uri.EscapeDataString(id)}?fields=properties.title,sheets.properties(sheetId,title)";
+            string url = $"{_endpoints.SheetsApi}/v4/spreadsheets/{Uri.EscapeDataString(id)}?fields=properties.title,sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))";
             if (apiKey != null)
             {
                 url += "&key=" + Uri.EscapeDataString(apiKey);
@@ -485,19 +495,28 @@ namespace HolySheet.Core.Sources
                 JsonObject? properties = item.AsObject?.GetObject("properties");
                 if (properties?.GetString("title") is { } name)
                 {
-                    tabs.Add(new GoogleSheetRef(name, (long)(properties.GetNumber("sheetId") ?? 0)));
+                    JsonObject? grid = properties.GetObject("gridProperties");
+                    tabs.Add(new GoogleSheetRef(name, (long)(properties.GetNumber("sheetId") ?? 0), (int)(grid?.GetNumber("rowCount") ?? 0), (int)(grid?.GetNumber("columnCount") ?? 0)));
                 }
             }
 
             return (title, tabs);
         }
 
-        internal async Task<byte[]> GetAsync(HttpClient client, string url, string? bearer, bool expectHtml, CancellationToken cancellationToken, Func<HttpStatusCode, GoogleSourceException>? describe = null)
+        internal Task<byte[]> GetAsync(HttpClient client, string url, string? bearer, bool expectHtml, CancellationToken cancellationToken, Func<HttpStatusCode, GoogleSourceException>? describe = null) =>
+            SendAsync(client, HttpMethod.Get, url, null, bearer, expectHtml, cancellationToken, describe);
+
+        internal async Task<byte[]> SendAsync(HttpClient client, HttpMethod method, string url, string? jsonBody, string? bearer, bool expectHtml, CancellationToken cancellationToken, Func<HttpStatusCode, GoogleSourceException>? describe = null)
         {
             describe ??= DescribeFailure;
             for (int attempt = 1; ; attempt++)
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                using var request = new HttpRequestMessage(method, url);
+                if (jsonBody != null)
+                {
+                    request.Content = new StringContent(jsonBody, new UTF8Encoding(false), "application/json");
+                }
+
                 if (bearer != null)
                 {
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
@@ -514,7 +533,7 @@ namespace HolySheet.Core.Sources
                     return await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
                 }
 
-                (string? reason, GoogleApiDisabledException? disabled) = await ReadErrorAsync(response).ConfigureAwait(false);
+                (string? reason, GoogleApiDisabledException? disabled, string? message) = await ReadErrorAsync(response).ConfigureAwait(false);
                 if (disabled != null)
                 {
                     throw disabled;
@@ -524,6 +543,12 @@ namespace HolySheet.Core.Sources
                 bool transient = rateLimited || response.StatusCode is HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
                 if (!transient || attempt >= Math.Max(1, _endpoints.MaxAttempts))
                 {
+                    if (method == HttpMethod.Post && !rateLimited && response.StatusCode != HttpStatusCode.Unauthorized && response.StatusCode != HttpStatusCode.Forbidden)
+                    {
+                        throw new GoogleSourceException($"Google rejected the write ({(int)response.StatusCode}): {(string.IsNullOrWhiteSpace(message) ? response.ReasonPhrase ?? "no message" : message)}",
+                            "Fix the cause Google names above and run push again; tabs that were pushed already are in sync.");
+                    }
+
                     throw describe(rateLimited ? (HttpStatusCode)429 : response.StatusCode);
                 }
 
@@ -566,12 +591,13 @@ namespace HolySheet.Core.Sources
             {
                 case HttpStatusCode.Unauthorized:
                 case HttpStatusCode.Forbidden:
+                    string role = Writing ? "an editor" : "a viewer";
                     return new GoogleSourceException($"Google refused access to spreadsheet '{id}' ({(int)status}).", source.Auth.Type switch
                     {
-                        GoogleAuthType.ServiceAccount => $"Share the spreadsheet with the service account {_account ?? "(client_email in the key file)"} as a viewer.",
+                        GoogleAuthType.ServiceAccount => $"Share the spreadsheet with the service account {_account ?? "(client_email in the key file)"} as {role}.",
                         GoogleAuthType.ApiKey => "An API key only reads link-shared spreadsheets: share it as 'Anyone with the link can view', and check that the Sheets API is enabled for the key.",
-                        GoogleAuthType.AccessToken => "The access token is expired or lacks the drive.readonly scope.",
-                        GoogleAuthType.Custom or GoogleAuthType.Command => $"Share the spreadsheet with {_account ?? "the account these credentials belong to"} as a viewer, and check that the credentials are not expired.",
+                        GoogleAuthType.AccessToken => $"The access token is expired or lacks the scopes {ScopeNames.Replace(" ", " and ")}.",
+                        GoogleAuthType.Custom or GoogleAuthType.Command => $"Share the spreadsheet with {_account ?? "the account these credentials belong to"} as {role}, and check that the credentials are not expired.",
                         _ => "Share the spreadsheet as 'Anyone with the link can view', or configure an API key or a service account."
                     });
                 case HttpStatusCode.NotFound:
@@ -608,7 +634,7 @@ namespace HolySheet.Core.Sources
 
                     return new ResolvedAuth(null, token, null);
                 case GoogleAuthType.ServiceAccount:
-                    return await ExchangeServiceAccountKeyAsync(client, ReadKeyFile(auth), "The service account key file", cancellationToken).ConfigureAwait(false);
+                    return await ExchangeServiceAccountKeyAsync(client, ReadKeyFile(auth), "The service account key file", Scopes, cancellationToken).ConfigureAwait(false);
                 case GoogleAuthType.Custom:
                     return await FromCredentialAsync(client, await CallProviderAsync(client, auth.Provider, cancellationToken).ConfigureAwait(false),
                         $"The key from credential provider '{auth.Provider}'", cancellationToken).ConfigureAwait(false);
@@ -640,13 +666,13 @@ namespace HolySheet.Core.Sources
         {
             if (credential.ServiceAccountKeyJson != null)
             {
-                return await ExchangeServiceAccountKeyAsync(client, credential.ServiceAccountKeyJson, keyDescription, cancellationToken).ConfigureAwait(false);
+                return await ExchangeServiceAccountKeyAsync(client, credential.ServiceAccountKeyJson, keyDescription, Scopes, cancellationToken).ConfigureAwait(false);
             }
 
             return new ResolvedAuth(credential.ApiKey, credential.AccessToken, credential.Account);
         }
 
-        private static async Task<(string? Reason, GoogleApiDisabledException? Disabled)> ReadErrorAsync(HttpResponseMessage response)
+        private static async Task<(string? Reason, GoogleApiDisabledException? Disabled, string? Message)> ReadErrorAsync(HttpResponseMessage response)
         {
             try
             {
@@ -654,8 +680,10 @@ namespace HolySheet.Core.Sources
                 JsonObject? error = body.Length == 0 ? null : JsonValue.Parse(body).AsObject?.GetObject("error");
                 if (error == null)
                 {
-                    return (null, null);
+                    return (null, null, null);
                 }
+
+                string? message = error.GetString("message");
 
                 string? reason = null;
                 foreach (JsonValue item in error.GetArray("details") ?? Array.Empty<JsonValue>())
@@ -667,7 +695,7 @@ namespace HolySheet.Core.Sources
                         JsonObject? metadata = detail.GetObject("metadata");
                         string service = metadata?.GetString("serviceTitle") ?? metadata?.GetString("service") ?? "Google API";
                         string? project = metadata?.GetString("consumer")?.Replace("projects/", "");
-                        return (reason, new GoogleApiDisabledException(service.EndsWith("API", StringComparison.Ordinal) ? service : service + " API", project, metadata?.GetString("activationUrl")));
+                        return (reason, new GoogleApiDisabledException(service.EndsWith("API", StringComparison.Ordinal) ? service : service + " API", project, metadata?.GetString("activationUrl")), message);
                     }
                 }
 
@@ -676,11 +704,11 @@ namespace HolySheet.Core.Sources
                     reason ??= item.AsObject?.GetString("reason");
                 }
 
-                return (reason, null);
+                return (reason, null, message);
             }
             catch (Exception exception) when (exception is JsonFormatException or InvalidOperationException or HttpRequestException)
             {
-                return (null, null);
+                return (null, null, null);
             }
         }
 
@@ -723,7 +751,7 @@ namespace HolySheet.Core.Sources
             return File.ReadAllText(keyPath);
         }
 
-        private static async Task<ResolvedAuth> ExchangeServiceAccountKeyAsync(HttpClient client, string keyJson, string keyDescription, CancellationToken cancellationToken)
+        private static async Task<ResolvedAuth> ExchangeServiceAccountKeyAsync(HttpClient client, string keyJson, string keyDescription, string scopes, CancellationToken cancellationToken)
         {
             string email;
             string tokenUri;
@@ -743,7 +771,7 @@ namespace HolySheet.Core.Sources
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             string header = Base64Url(Encoding.UTF8.GetBytes("{\"alg\":\"RS256\",\"typ\":\"JWT\"}"));
             string claims = Base64Url(Encoding.UTF8.GetBytes(JsonValue.Object()
-                .Set("iss", email).Set("scope", Scopes).Set("aud", tokenUri).Set("iat", now).Set("exp", now + 3600).ToValue().ToJson(indented: false)));
+                .Set("iss", email).Set("scope", scopes).Set("aud", tokenUri).Set("iat", now).Set("exp", now + 3600).ToValue().ToJson(indented: false)));
             string signingInput = header + "." + claims;
             string signature;
             using (RSA rsa = RSA.Create())
@@ -786,12 +814,14 @@ namespace HolySheet.Core.Sources
         {
             if (snapshotDirectory != null)
             {
-                WriteSnapshot(snapshotDirectory, workbookName, names, texts, complete);
+                SnapshotSync? sync = string.IsNullOrEmpty(source.SpreadsheetId) ? null : new SnapshotSync(baseDirectory, source.SpreadsheetId!, DiscardLocal);
+                WriteSnapshot(snapshotDirectory, workbookName, names, texts, complete, sync);
             }
         }
 
-        internal static void WriteSnapshot(string snapshotDirectory, string workbookName, IReadOnlyList<string> names, IReadOnlyList<string> texts, bool complete)
+        internal static void WriteSnapshot(string snapshotDirectory, string workbookName, IReadOnlyList<string> names, IReadOnlyList<string> texts, bool complete, SnapshotSync? sync = null)
         {
+            sync?.Guard(snapshotDirectory, workbookName, names, texts);
             Directory.CreateDirectory(snapshotDirectory);
             SnapshotIndex previous = SnapshotIndex.Read(snapshotDirectory);
             var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -807,6 +837,8 @@ namespace HolySheet.Core.Sources
                 {
                     File.WriteAllBytes(path, bytes);
                 }
+
+                sync?.WriteBase(fileName, texts[index]);
             }
 
             var owned = new SortedSet<string>(kept, StringComparer.OrdinalIgnoreCase);
@@ -820,6 +852,7 @@ namespace HolySheet.Core.Sources
                 if (complete)
                 {
                     File.Delete(Path.Combine(snapshotDirectory, file));
+                    sync?.DeleteBase(file);
                 }
                 else
                 {

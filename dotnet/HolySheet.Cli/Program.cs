@@ -1,9 +1,11 @@
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using HolySheet.Core;
 using HolySheet.Core.Config;
 using HolySheet.Core.Csv;
 using HolySheet.Core.Output;
 using HolySheet.Core.Schema;
+using HolySheet.Core.Sources;
 using HolySheet.Tooling;
 
 namespace HolySheet.Cli;
@@ -14,6 +16,10 @@ public static class Program
     public const int ExitFailed = 1;
     public const int ExitUsage = 2;
     public const int ExitError = 3;
+
+    public static HttpMessageHandler? GoogleHandler { get; set; }
+
+    public static GoogleEndpoints? GoogleEndpoints { get; set; }
 
     public static async Task<int> Main(string[] args)
     {
@@ -42,6 +48,7 @@ public static class Program
                 "verify" => Commands.Verify(arguments, console),
                 "keygen" => Commands.Keygen(arguments, console),
                 "profile" => Commands.Profile(arguments, console),
+                "push" => await Commands.PushAsync(arguments, console).ConfigureAwait(false),
                 _ => Unknown(arguments.Command)
             };
         }
@@ -81,6 +88,7 @@ public static class Program
               verify <dataDir>     Check a data folder against its manifest: hashes and signature
               keygen               Create a signing key pair
               profile [use|add|remove]  List the profiles, or choose, add or remove a local one
+              push                 Send the snapshot CSV files back into the Google sheets they came from
               info                 Show the runtime and the CSV backends available
               version              Print the tool version
 
@@ -88,6 +96,7 @@ public static class Program
               -c, --config <path>  Config file (default: ./holysheet.json)
               --json               Machine-readable output on stdout
               --offline            Do not contact Google; use the saved CSV snapshot           (build, check, watch)
+              --discard-local      Let Google's content replace snapshot edits that were not pushed  (build, check, watch)
               --label <text>       Text written to the manifest as the build line              (build, watch)
               --csv <backend>      CSV parser: builtin (default) or sep                        (build, check, watch)
               --sequential         Convert and encode tables on one thread                     (build, check, watch)
@@ -100,10 +109,12 @@ public static class Program
               --sample             Also create a sample workbook as CSV                        (init)
               --unity              Use output paths suited to a Unity project                  (init)
               --force              Replace existing init files or the requested signing key    (init, keygen)
+                                   With push: the snapshot wins every conflict                 (push)
+              --dry-run            Show what would be pushed and write nothing                 (push)
               --out <path>         Private key file to write (default: holysheet.private.key)  (keygen)
               --write-config       Store the public key in the config                          (keygen)
               --public-key <key>   Verify the signature with this key instead of the config's  (verify)
-              --profile <name>     Read this profile's sources instead of the selected ones    (build, check, watch, profile)
+              --profile <name>     Read this profile's sources instead of the selected ones    (build, check, watch, push, profile)
               --none               Read the top-level sources even when a profile is set       (profile use)
               --folder <id|url>    Drive folder the new profile reads                          (profile add)
               --spreadsheet <id|url>  Spreadsheet the new profile reads                        (profile add)
@@ -116,7 +127,7 @@ public static class Program
 
 public sealed class Arguments
 {
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--json", "--offline", "--sequential", "--sample", "--unity", "--write-config", "--force", "--timings", "--none" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--json", "--offline", "--sequential", "--sample", "--unity", "--write-config", "--force", "--timings", "--none", "--dry-run", "--discard-local" };
 
     private static readonly HashSet<string> ValueOptions = new(StringComparer.Ordinal) { "--config", "--label", "--csv", "--interval", "--dir", "--out", "--public-key", "--profile", "--folder", "--spreadsheet" };
 
@@ -360,13 +371,10 @@ internal static class Commands
     private static async Task<int> BuildOnceAsync(HolySheetConfig config, Arguments arguments, Output console, bool commit, CancellationToken cancellationToken)
     {
         SheetSelection? only = arguments.Only.Count > 0 ? SheetSelection.Parse(arguments.Only) : null;
-        if (config.ActiveProfile != null)
-        {
-            console.Info($"profile: {config.ActiveProfile} ({(config.ActiveProfileIsLocal ? "local" : "config")})");
-        }
+        PrintProfile(config, console);
 
         using var validators = new ValidatorAssemblies();
-        BuildResult result = await TableBuild.RunAsync(config, new TableBuildOptions { LoadValidatorAssembly = validators.Load, Offline = arguments.Has("--offline"), Only = only }, cancellationToken).ConfigureAwait(false);
+        BuildResult result = await TableBuild.RunAsync(config, new TableBuildOptions { LoadValidatorAssembly = validators.Load, Offline = arguments.Has("--offline"), Only = only, DiscardLocal = arguments.Has("--discard-local"), HttpHandler = Program.GoogleHandler, GoogleEndpoints = Program.GoogleEndpoints }, cancellationToken).ConfigureAwait(false);
         IReadOnlyList<Diagnostic> diagnostics = result.Diagnostics.Items;
         console.Diagnostics(diagnostics);
 
@@ -450,6 +458,78 @@ internal static class Commands
             : $"up to date: {summary}; nothing changed ({timing})");
         return Program.ExitSuccess;
     }
+
+    private static void PrintProfile(HolySheetConfig config, Output console)
+    {
+        if (config.ActiveProfile != null)
+        {
+            console.Info($"profile: {config.ActiveProfile} ({(config.ActiveProfileIsLocal ? "local" : "config")})");
+        }
+    }
+
+    public static async Task<int> PushAsync(Arguments arguments, Output console)
+    {
+        HolySheetConfig config = LoadConfig(arguments);
+        PrintProfile(config, console);
+        bool dryRun = arguments.Has("--dry-run");
+        PushResult result = await GooglePush.RunAsync(config, new PushOptions { DryRun = dryRun, Force = arguments.Has("--force"), HttpHandler = Program.GoogleHandler, GoogleEndpoints = Program.GoogleEndpoints }, CancellationToken.None).ConfigureAwait(false);
+        console.Diagnostics(result.Diagnostics.Items);
+
+        int pushed = result.Tabs.Count(tab => tab.Status == PushTabStatus.Pushed);
+        int created = result.Tabs.Count(tab => tab.Created);
+        int pulled = result.Tabs.Count(tab => tab.Status == PushTabStatus.RemoteAhead);
+        int conflicts = result.Tabs.Count(tab => tab.Status == PushTabStatus.Conflict);
+        int inSync = result.Tabs.Count(tab => tab.Status == PushTabStatus.InSync);
+        int cells = result.Tabs.Sum(tab => tab.CellsWritten);
+        if (console.Json)
+        {
+            JsonObject document = JsonValue.Object()
+                .Set("success", result.Success)
+                .Set("dryRun", dryRun)
+                .Set("errors", result.Diagnostics.ErrorCount)
+                .Set("warnings", result.Diagnostics.WarningCount)
+                .Set("cellsWritten", cells)
+                .Set("diagnostics", JsonValue.Array(result.Diagnostics.Items.Select(Output.ToJson)))
+                .Set("tabs", JsonValue.Array(result.Tabs.Select(tab => JsonValue.Object()
+                    .Set("workbook", tab.Workbook).Set("tab", tab.Tab).Set("link", tab.Link).Set("status", PushStatusWord(tab))
+                    .Set("cellsWritten", tab.CellsWritten).Set("created", tab.Created).Set("note", tab.Note).ToValue())));
+            if (config.ActiveProfile != null)
+            {
+                document.Set("profile", config.ActiveProfile);
+            }
+
+            console.Document(document);
+        }
+        else
+        {
+            foreach (PushedTab tab in result.Tabs.Where(tab => tab.Status != PushTabStatus.InSync))
+            {
+                string name = tab.Tab.Length == 0 ? tab.Workbook : $"{tab.Workbook} / {tab.Tab}";
+                string detail = tab.Status == PushTabStatus.Pushed ? $"  {tab.CellsWritten} cell(s)" : "";
+                string note = tab.Note.Length == 0 ? "" : $"  ({tab.Note})";
+                console.Info($"  {PushStatusWord(tab),-9} {name}{detail}{note}");
+            }
+        }
+
+        if (!result.Success)
+        {
+            console.Info($"failed: {result.Diagnostics.ErrorCount} errors, {conflicts} conflicts.{(!dryRun && cells > 0 ? " Tabs listed as pushed or created were written before the failure." : " Nothing was written to Google.")}");
+            return Program.ExitFailed;
+        }
+
+        string verb = dryRun ? "dry run: would push" : "pushed";
+        console.Success($"{verb} {cells} cells to {pushed} tabs ({created} new), {pulled} updated from Google, {inSync} in sync, {result.Diagnostics.WarningCount} warnings.{(dryRun ? " Nothing was written." : "")}");
+        return Program.ExitSuccess;
+    }
+
+    private static string PushStatusWord(PushedTab tab) => tab.Status switch
+    {
+        PushTabStatus.Pushed => tab.Created ? "created" : "pushed",
+        PushTabStatus.RemoteAhead => "pulled",
+        PushTabStatus.Conflict => "conflict",
+        PushTabStatus.Skipped => "skipped",
+        _ => "in sync"
+    };
 
     public static async Task<int> WatchAsync(Arguments arguments, Output console)
     {

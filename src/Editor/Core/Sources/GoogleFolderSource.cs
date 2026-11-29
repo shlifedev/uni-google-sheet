@@ -48,6 +48,8 @@ namespace HolySheet.Core.Sources
 
         internal bool RefreshGoogle { get; init; }
 
+        internal bool DiscardLocal { get; init; }
+
         public string Description => "google-folder:" + source.FolderId;
 
         public IReadOnlyList<string> WatchPaths => offline && snapshotDirectory != null ? new string[] { snapshotDirectory } : Array.Empty<string>();
@@ -233,6 +235,7 @@ namespace HolySheet.Core.Sources
                 {
                     PresetAuth = auth,
                     RefreshGoogle = RefreshGoogle,
+                    DiscardLocal = DiscardLocal,
                     KnownVersion = file.Version
                 };
                 return await reader.LoadAsync(diagnostics, cancellationToken).ConfigureAwait(false);
@@ -343,7 +346,7 @@ namespace HolySheet.Core.Sources
         private static bool IsOwnFolderName(string folder) =>
             folder.Length > 0 && folder == Path.GetFileName(folder) && folder != "." && folder != "..";
 
-        private static Dictionary<string, (string Name, string? Link)> ReadIndex(string directory)
+        internal static Dictionary<string, (string Name, string? Link)> ReadIndex(string directory)
         {
             var index = new Dictionary<string, (string Name, string? Link)>(StringComparer.Ordinal);
             string path = Path.Combine(directory, IndexFileName);

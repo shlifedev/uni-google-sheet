@@ -215,7 +215,8 @@ namespace HolySheet.Core.Sources
                         string? folderSnapshot = source.Snapshot == null ? null : config.Resolve(source.Snapshot);
                         sources.Add(new GoogleFolderSource(source, config.BaseDirectory, parser, folderSnapshot, options.HttpHandler, options.GoogleEndpoints, only, offline && folderSnapshot != null, remoteCache, options.CredentialProviders)
                         {
-                            RefreshGoogle = refreshGoogle
+                            RefreshGoogle = refreshGoogle,
+                            DiscardLocal = options.DiscardLocal
                         });
                         break;
                     }
@@ -233,7 +234,8 @@ namespace HolySheet.Core.Sources
                         {
                             sources.Add(new GoogleSheetsSource(source, config.BaseDirectory, parser, snapshot, options.HttpHandler, options.GoogleEndpoints, only, remoteCache, options.CredentialProviders)
                             {
-                                RefreshGoogle = refreshGoogle
+                                RefreshGoogle = refreshGoogle,
+                                DiscardLocal = options.DiscardLocal
                             });
                         }
 

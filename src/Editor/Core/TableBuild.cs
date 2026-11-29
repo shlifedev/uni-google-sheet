@@ -29,6 +29,8 @@ namespace HolySheet.Core
 
         public bool RefreshGoogle { get; set; }
 
+        public bool DiscardLocal { get; set; }
+
         public bool KeepGooglePreview { get; set; }
 
         internal IReadOnlyDictionary<string, GoogleSourcePreview>? ReplayGoogle { get; private set; }

@@ -13,7 +13,9 @@ namespace HolySheet.Core.Config
 
     public sealed class LocalProfiles
     {
-        public const string RelativePath = ".holysheet/local/profiles.json";
+        public const string RelativeDirectory = ".holysheet/local";
+
+        public const string RelativePath = RelativeDirectory + "/profiles.json";
 
         public string? Selected { get; set; }
 
@@ -54,13 +56,7 @@ namespace HolySheet.Core.Config
         public void Save(string baseDirectory)
         {
             string path = PathIn(baseDirectory);
-            string directory = Path.GetDirectoryName(path)!;
-            Directory.CreateDirectory(directory);
-            string ignore = Path.Combine(directory, ".gitignore");
-            if (!File.Exists(ignore))
-            {
-                File.WriteAllText(ignore, "*\n");
-            }
+            EnsureDirectory(baseDirectory);
 
             JsonObject root = JsonValue.Object();
             if (Selected != null)
@@ -76,6 +72,19 @@ namespace HolySheet.Core.Config
 
             root.Set("profiles", profiles);
             File.WriteAllText(path, root.ToValue().ToJson());
+        }
+
+        public static string EnsureDirectory(string baseDirectory)
+        {
+            string directory = Path.GetFullPath(Path.Combine(baseDirectory, RelativeDirectory));
+            Directory.CreateDirectory(directory);
+            string ignore = Path.Combine(directory, ".gitignore");
+            if (!File.Exists(ignore))
+            {
+                File.WriteAllText(ignore, "*\n");
+            }
+
+            return directory;
         }
 
         private static string PathIn(string baseDirectory) => Path.GetFullPath(Path.Combine(baseDirectory, RelativePath));
