@@ -50,6 +50,7 @@ namespace HolySheet.Editor
         private VisualElement _content = null!;
         private Image _statusIcon = null!;
         private Label _statusText = null!;
+        private Label _profileLabel = null!;
         private ToolbarButton _checkButton = null!;
         private ToolbarButton _buildButton = null!;
 
@@ -161,7 +162,7 @@ namespace HolySheet.Editor
                 return;
             }
 
-            if (_config.CanPreviewOffline())
+            if (HolySheetProject.ForRun(_config).CanPreviewOffline())
             {
                 HolySheetProject.RunAsync(commit: false, offline: true);
             }
@@ -192,6 +193,10 @@ namespace HolySheet.Editor
             }
 
             toolbar.Add(new ToolbarSpacer { flex = true });
+
+            _profileLabel = new Label { tooltip = T("Builds read this profile's sources.") };
+            _profileLabel.AddToClassList("holysheet-profile");
+            toolbar.Add(_profileLabel);
 
             _statusIcon = new Image();
             _statusIcon.AddToClassList("holysheet-status-icon");
@@ -266,6 +271,9 @@ namespace HolySheet.Editor
                 }
             }
 
+            string? profile = _config == null ? null : HolySheetProject.ForRun(_config).ActiveProfile;
+            _profileLabel.text = profile ?? "";
+            _profileLabel.style.display = profile == null ? DisplayStyle.None : DisplayStyle.Flex;
             _statusText.text = text;
             _statusText.tooltip = result == null || HolySheetProject.IsRunning ? "" : HolySheetProject.Summarize(result);
             _statusIcon.image = icon.Length == 0 ? null : EditorGUIUtility.IconContent(icon).image;
@@ -550,7 +558,7 @@ namespace HolySheet.Editor
                     return null;
                 }
 
-                config = HolySheetProject.LoadConfig();
+                config = HolySheetProject.ForRun(HolySheetProject.LoadConfig());
             }
             catch (Exception exception) when (exception is IOException || exception is JsonFormatException)
             {

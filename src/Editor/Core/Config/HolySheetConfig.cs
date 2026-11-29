@@ -96,6 +96,23 @@ namespace HolySheet.Core.Config
         public List<GoogleSheetRef> Sheets { get; set; } = new();
 
         public string? Snapshot { get; set; }
+
+        public SourceConfig Clone()
+        {
+            var copy = (SourceConfig)MemberwiseClone();
+            copy.Auth = new GoogleAuthConfig
+            {
+                Type = Auth.Type,
+                ApiKey = Auth.ApiKey,
+                ApiKeyEnv = Auth.ApiKeyEnv,
+                KeyFile = Auth.KeyFile,
+                AccessTokenEnv = Auth.AccessTokenEnv,
+                Provider = Auth.Provider,
+                Command = Auth.Command
+            };
+            copy.Sheets = new List<GoogleSheetRef>(Sheets);
+            return copy;
+        }
     }
 
     public sealed class OutputConfig
@@ -156,6 +173,14 @@ namespace HolySheet.Core.Config
 
         public List<SourceConfig> Sources { get; set; } = new();
 
+        public string? DefaultProfile { get; set; }
+
+        public SortedDictionary<string, ProfileConfig> Profiles { get; } = new(StringComparer.Ordinal);
+
+        public string? ActiveProfile { get; private set; }
+
+        public bool ActiveProfileIsLocal { get; private set; }
+
         public OutputConfig Output { get; set; } = new();
 
         public CodegenConfig Codegen { get; set; } = new();
@@ -180,6 +205,32 @@ namespace HolySheet.Core.Config
 
         public string Resolve(string path) => Path.GetFullPath(Path.Combine(BaseDirectory, path));
 
+        public HolySheetConfig ForRun(string? requested, DiagnosticBag diagnostics)
+        {
+            LocalProfiles local = LocalProfiles.Load(BaseDirectory);
+            ProfileChoice choice = ProfileSelection.Choose(this, local, requested, diagnostics);
+            var copy = (HolySheetConfig)MemberwiseClone();
+            copy.Sources = choice.Sources.ToList();
+            copy.ActiveProfile = choice.Name;
+            copy.ActiveProfileIsLocal = choice.IsLocal;
+            return copy;
+        }
+
+        public static HolySheetConfig LoadForRun(string path, string? requested, DiagnosticBag diagnostics) =>
+            Load(path).ForRun(requested, diagnostics);
+
+        public static HolySheetConfig LoadForRun(string path, string? requested = null)
+        {
+            var diagnostics = new DiagnosticBag();
+            HolySheetConfig config = LoadForRun(path, requested, diagnostics);
+            if (diagnostics.HasErrors)
+            {
+                throw new JsonFormatException(string.Join(" ", diagnostics.Items.Where(item => item.Severity == Severity.Error).Select(item => item.Message + (item.Hint.Length > 0 ? " " + item.Hint : ""))));
+            }
+
+            return config;
+        }
+
         public static HolySheetConfig Load(string path)
         {
             string fullPath = Path.GetFullPath(path);
@@ -203,10 +254,17 @@ namespace HolySheet.Core.Config
             JsonObject root = JsonValue.Parse(json).AsObject ?? throw new JsonFormatException("the config must be a JSON object");
             var config = new HolySheetConfig { BaseDirectory = baseDirectory };
 
-            foreach (JsonValue item in root.GetArray("sources") ?? Array.Empty<JsonValue>())
+            config.Sources.AddRange(ParseSources(root.GetArray("sources")));
+            config.DefaultProfile = root.GetString("profile");
+            if (root.GetObject("profiles") is { } profiles)
             {
-                JsonObject source = item.AsObject ?? throw new JsonFormatException("each entry of \"sources\" must be an object");
-                config.Sources.Add(ParseSource(source));
+                foreach (KeyValuePair<string, JsonValue> member in profiles.Members)
+                {
+                    JsonObject profile = member.Value.AsObject ?? throw new JsonFormatException($"the profile \"{member.Key}\" must be an object like {{ \"sources\": [] }}");
+                    var parsed = new ProfileConfig();
+                    parsed.Sources.AddRange(ParseSources(profile.GetArray("sources")));
+                    config.Profiles[member.Key] = parsed;
+                }
             }
 
             if (root.GetObject("output") is { } output)
@@ -266,6 +324,18 @@ namespace HolySheet.Core.Config
             return config;
         }
 
+        internal static List<SourceConfig> ParseSources(IReadOnlyList<JsonValue>? items)
+        {
+            var sources = new List<SourceConfig>();
+            foreach (JsonValue item in items ?? Array.Empty<JsonValue>())
+            {
+                JsonObject source = item.AsObject ?? throw new JsonFormatException("each entry of \"sources\" must be an object");
+                sources.Add(ParseSource(source));
+            }
+
+            return sources;
+        }
+
         private static SourceConfig ParseSource(JsonObject source)
         {
             string typeText = (source.GetString("type") ?? "").Trim().ToLowerInvariant();
@@ -316,11 +386,10 @@ namespace HolySheet.Core.Config
             return result;
         }
 
-        public string ToJson()
+        internal static JsonValue SourcesToJson(IEnumerable<SourceConfig> sources)
         {
-            JsonObject root = JsonValue.Object();
-            var sources = new List<JsonValue>();
-            foreach (SourceConfig source in Sources)
+            var list = new List<JsonValue>();
+            foreach (SourceConfig source in sources)
             {
                 JsonObject item = JsonValue.Object().Set("type", source.Type == SourceType.GoogleFolder ? "googleFolder" : source.Type.ToString().ToLowerInvariant());
                 if (source.IsRemote)
@@ -367,10 +436,31 @@ namespace HolySheet.Core.Config
                     item.Set("path", source.Path ?? "");
                 }
 
-                sources.Add(item.ToValue());
+                list.Add(item.ToValue());
             }
 
-            root.Set("sources", JsonValue.Array(sources));
+            return JsonValue.Array(list);
+        }
+
+        public string ToJson()
+        {
+            JsonObject root = JsonValue.Object();
+            root.Set("sources", SourcesToJson(Sources));
+            if (DefaultProfile != null)
+            {
+                root.Set("profile", DefaultProfile);
+            }
+
+            if (Profiles.Count > 0)
+            {
+                JsonObject profiles = JsonValue.Object();
+                foreach (KeyValuePair<string, ProfileConfig> profile in Profiles)
+                {
+                    profiles.Set(profile.Key, JsonValue.Object().Set("sources", SourcesToJson(profile.Value.Sources)));
+                }
+
+                root.Set("profiles", profiles);
+            }
 
             JsonObject output = JsonValue.Object().Set("code", Output.Code).Set("data", Output.Data);
             SetIfPresent(output, "csv", Output.Csv);
@@ -409,6 +499,11 @@ namespace HolySheet.Core.Config
 
         public void Save(string path)
         {
+            if (ActiveProfile != null)
+            {
+                throw new InvalidOperationException("A config made for a run holds a profile's sources and must not be saved. Save the config that was loaded.");
+            }
+
             File.WriteAllText(path, ToJson());
         }
 
@@ -458,6 +553,19 @@ namespace HolySheet.Core.Config
                     {
                         diagnostics.AddError(location, $"The source '{where}' gets its credentials from a command but has none.", "Set auth.command to a command that prints an access token, for example \"gcloud auth print-access-token\".");
                     }
+                }
+            }
+
+            foreach (KeyValuePair<string, ProfileConfig> profile in Profiles)
+            {
+                if (!ProfileSelection.IsValidName(profile.Key))
+                {
+                    diagnostics.AddError(location, $"The profile name '{profile.Key}' is not valid.", ProfileSelection.NameRule);
+                }
+
+                if (profile.Value.Sources.Count == 0)
+                {
+                    diagnostics.AddError(location, $"The profile '{profile.Key}' has no source.", "Add an entry to the profile's \"sources\", or remove the profile.");
                 }
             }
 

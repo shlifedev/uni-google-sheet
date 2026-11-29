@@ -64,6 +64,16 @@
     margin-right: 8px;
 }
 
+.holysheet-profile {
+    -unity-text-align: middle-left;
+    margin-right: 8px;
+    padding: 0 5px;
+    border-width: 1px;
+    border-radius: 3px;
+    border-color: rgba(128, 128, 128, 0.5);
+    opacity: 0.8;
+}
+
 .holysheet-build {
     -unity-font-style: bold;
 }

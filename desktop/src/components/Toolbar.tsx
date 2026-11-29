@@ -77,6 +77,11 @@ export function Toolbar() {
           {T("Settings")}
         </button>
       </div>
+      {project?.profile ? (
+        <span className="profile ellipsis" title={T("Builds read this profile's sources.")}>
+          {project.profile}
+        </span>
+      ) : null}
       <button
         className={`status ${status.tone}`}
         style={{ border: "none", background: "transparent" }}

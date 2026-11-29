@@ -41,6 +41,7 @@ public static class Program
                 "diff" => Commands.Diff(arguments, console),
                 "verify" => Commands.Verify(arguments, console),
                 "keygen" => Commands.Keygen(arguments, console),
+                "profile" => Commands.Profile(arguments, console),
                 _ => Unknown(arguments.Command)
             };
         }
@@ -79,6 +80,7 @@ public static class Program
               diff <old> <new>     Show what changed between two manifests (files or data folders)
               verify <dataDir>     Check a data folder against its manifest: hashes and signature
               keygen               Create a signing key pair
+              profile [use|add|remove]  List the profiles, or choose, add or remove a local one
               info                 Show the runtime and the CSV backends available
               version              Print the tool version
 
@@ -101,6 +103,10 @@ public static class Program
               --out <path>         Private key file to write (default: holysheet.private.key)  (keygen)
               --write-config       Store the public key in the config                          (keygen)
               --public-key <key>   Verify the signature with this key instead of the config's  (verify)
+              --profile <name>     Read this profile's sources instead of the selected ones    (build, check, watch, profile)
+              --none               Read the top-level sources even when a profile is set       (profile use)
+              --folder <id|url>    Drive folder the new profile reads                          (profile add)
+              --spreadsheet <id|url>  Spreadsheet the new profile reads                        (profile add)
 
             Exit codes: 0 success, 1 sheet errors or failed verification, 2 bad command line, 3 tool failure
             """);
@@ -110,9 +116,9 @@ public static class Program
 
 public sealed class Arguments
 {
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--json", "--offline", "--sequential", "--sample", "--unity", "--write-config", "--force", "--timings" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--json", "--offline", "--sequential", "--sample", "--unity", "--write-config", "--force", "--timings", "--none" };
 
-    private static readonly HashSet<string> ValueOptions = new(StringComparer.Ordinal) { "--config", "--label", "--csv", "--interval", "--dir", "--out", "--public-key" };
+    private static readonly HashSet<string> ValueOptions = new(StringComparer.Ordinal) { "--config", "--label", "--csv", "--interval", "--dir", "--out", "--public-key", "--profile", "--folder", "--spreadsheet" };
 
     private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
     private readonly List<string> _only = [];
@@ -326,7 +332,7 @@ internal static class Commands
 
     private static HolySheetConfig LoadConfig(Arguments arguments)
     {
-        HolySheetConfig config = HolySheetConfig.Load(arguments.ConfigPath);
+        HolySheetConfig config = HolySheetConfig.LoadForRun(arguments.ConfigPath, arguments.Get("--profile"));
         if (arguments.Get("--label") is { } label)
         {
             config.BuildLabel = label;
@@ -354,6 +360,11 @@ internal static class Commands
     private static async Task<int> BuildOnceAsync(HolySheetConfig config, Arguments arguments, Output console, bool commit, CancellationToken cancellationToken)
     {
         SheetSelection? only = arguments.Only.Count > 0 ? SheetSelection.Parse(arguments.Only) : null;
+        if (config.ActiveProfile != null)
+        {
+            console.Info($"profile: {config.ActiveProfile} ({(config.ActiveProfileIsLocal ? "local" : "config")})");
+        }
+
         using var validators = new ValidatorAssemblies();
         BuildResult result = await TableBuild.RunAsync(config, new TableBuildOptions { LoadValidatorAssembly = validators.Load, Offline = arguments.Has("--offline"), Only = only }, cancellationToken).ConfigureAwait(false);
         IReadOnlyList<Diagnostic> diagnostics = result.Diagnostics.Items;
@@ -378,6 +389,11 @@ internal static class Commands
                 .Set("diagnostics", JsonValue.Array(diagnostics.Select(Output.ToJson)))
                 .Set("tables", JsonValue.Array(result.Tables.Select(table => JsonValue.Object().Set("name", table.Schema.Name).Set("rows", table.Rows.Count).Set("columns", table.Schema.Columns.Count).ToValue())))
                 .Set("enums", JsonValue.Array(result.Enums.Select(definition => definition.Name)));
+            if (config.ActiveProfile != null)
+            {
+                document.Set("profile", config.ActiveProfile);
+            }
+
             if (result.Only != null)
             {
                 document.Set("refreshed", JsonValue.Array(result.RefreshedSheets));
@@ -484,6 +500,175 @@ internal static class Commands
             }
         }
 
+        return Program.ExitSuccess;
+    }
+
+    public static int Profile(Arguments arguments, Output console)
+    {
+        HolySheetConfig config = HolySheetConfig.Load(arguments.ConfigPath);
+        LocalProfiles local = LocalProfiles.Load(config.BaseDirectory);
+        string action = arguments.Positional.Count > 0 ? arguments.Positional[0] : "";
+        string? name = arguments.Positional.Count > 1 ? arguments.Positional[1] : null;
+        switch (action)
+        {
+            case "":
+                return ListProfiles(arguments, console, config, local);
+            case "use":
+                return UseProfile(arguments, console, config, local, name);
+            case "add":
+                return AddProfile(arguments, console, config, local, name);
+            case "remove":
+                return RemoveProfile(console, config, local, name);
+            default:
+                Console.Error.WriteLine($"error: unknown profile command '{action}'. Use: profile, profile use, profile add, profile remove.");
+                return Program.ExitUsage;
+        }
+    }
+
+    private static int ListProfiles(Arguments arguments, Output console, HolySheetConfig config, LocalProfiles local)
+    {
+        var diagnostics = new DiagnosticBag();
+        ProfileChoice choice = ProfileSelection.Choose(config, local, arguments.Get("--profile"), diagnostics);
+        string reason = choice.SelectedBy switch
+        {
+            ProfileSelectedBy.Flag => "--profile",
+            ProfileSelectedBy.Environment => ProfileSelection.EnvironmentVariable,
+            ProfileSelectedBy.LocalFile => "local file",
+            ProfileSelectedBy.ConfigDefault => "config default",
+            _ => ""
+        };
+        IReadOnlyList<string> names = ProfileSelection.Names(config, local);
+        if (console.Json)
+        {
+            JsonObject document = JsonValue.Object().Set("success", !diagnostics.HasErrors).Set("active", choice.Name).Set("selectedBy", reason)
+                .Set("profiles", JsonValue.Array(names.Select(item => JsonValue.Object().Set("name", item).Set("source", local.Profiles.ContainsKey(item) ? "local" : "config").Set("active", item == choice.Name).ToValue())));
+            console.Document(document);
+            return diagnostics.HasErrors ? Program.ExitFailed : Program.ExitSuccess;
+        }
+
+        console.Diagnostics(diagnostics.Items);
+        foreach (string item in names)
+        {
+            string source = local.Profiles.ContainsKey(item) ? "local" : "config";
+            console.Info($"{(item == choice.Name ? "*" : " ")} {item}  ({source}){(item == choice.Name ? $"  selected by {reason}" : "")}");
+        }
+
+        if (choice.Name == null && !diagnostics.HasErrors)
+        {
+            console.Info(names.Count == 0 ? "No profile is defined. Builds read the top-level sources." : "No profile is active. Builds read the top-level sources.");
+        }
+
+        return diagnostics.HasErrors ? Program.ExitFailed : Program.ExitSuccess;
+    }
+
+    private static int UseProfile(Arguments arguments, Output console, HolySheetConfig config, LocalProfiles local, string? name)
+    {
+        if (arguments.Has("--none") == (name != null))
+        {
+            Console.Error.WriteLine("error: profile use needs a name or --none: holysheet profile use <name>");
+            return Program.ExitUsage;
+        }
+
+        if (name != null && !ProfileSelection.Names(config, local).Contains(name))
+        {
+            var diagnostics = new DiagnosticBag();
+            ProfileSelection.Choose(config, local, name, null, diagnostics);
+            console.Error(diagnostics.Items[0].Message);
+            return Program.ExitError;
+        }
+
+        local.Selected = name ?? "";
+        local.Save(config.BaseDirectory);
+        console.Document(JsonValue.Object().Set("success", true).Set("profile", name));
+        console.Info(name == null ? "builds read the top-level sources" : $"builds read the profile '{name}'");
+        return Program.ExitSuccess;
+    }
+
+    private static int AddProfile(Arguments arguments, Output console, HolySheetConfig config, LocalProfiles local, string? name)
+    {
+        string? folder = arguments.Get("--folder");
+        string? spreadsheet = arguments.Get("--spreadsheet");
+        if (name == null || (folder == null) == (spreadsheet == null))
+        {
+            Console.Error.WriteLine("error: profile add needs a name and one of --folder or --spreadsheet: holysheet profile add <name> --folder <id or url>");
+            return Program.ExitUsage;
+        }
+
+        if (!ProfileSelection.IsValidName(name))
+        {
+            console.Error($"The profile name '{name}' is not valid. {ProfileSelection.NameRule}");
+            return Program.ExitError;
+        }
+
+        if (local.Profiles.ContainsKey(name) || config.Profiles.ContainsKey(name))
+        {
+            console.Error($"The profile '{name}' already exists. Remove it first, or pick another name.");
+            return Program.ExitError;
+        }
+
+        var diagnostics = new DiagnosticBag();
+        HolySheetConfig active = config.ForRun(arguments.Get("--profile"), diagnostics);
+        if (diagnostics.HasErrors)
+        {
+            console.Error(diagnostics.Items[0].Message);
+            return Program.ExitError;
+        }
+
+        SourceType type = folder != null ? SourceType.GoogleFolder : SourceType.Google;
+        string kind = folder != null ? "googleFolder" : "google";
+        List<SourceConfig> sources = active.Sources.Select(source => source.Clone()).ToList();
+        List<SourceConfig> matching = sources.Where(source => source.Type == type).ToList();
+        if (matching.Count != 1)
+        {
+            console.Error(matching.Count == 0
+                ? $"The active sources have no {kind} source whose id could be replaced."
+                : $"The active sources have {matching.Count} {kind} sources, so it is unclear which id to replace. Add the profile by editing holysheet.json.");
+            return Program.ExitError;
+        }
+
+        string id = SourceConfig.ExtractGoogleId(folder ?? spreadsheet!);
+        if (folder != null)
+        {
+            matching[0].FolderId = id;
+        }
+        else
+        {
+            matching[0].SpreadsheetId = id;
+        }
+
+        var profile = new ProfileConfig();
+        profile.Sources.AddRange(sources);
+        local.Profiles[name] = profile;
+        local.Save(config.BaseDirectory);
+        console.Document(JsonValue.Object().Set("success", true).Set("profile", name).Set("id", id));
+        console.Info($"added the local profile '{name}' ({kind} {id}). Run 'holysheet profile use {name}' to build from it.");
+        return Program.ExitSuccess;
+    }
+
+    private static int RemoveProfile(Output console, HolySheetConfig config, LocalProfiles local, string? name)
+    {
+        if (name == null)
+        {
+            Console.Error.WriteLine("error: profile remove needs a name: holysheet profile remove <name>");
+            return Program.ExitUsage;
+        }
+
+        if (!local.Profiles.Remove(name))
+        {
+            console.Error(config.Profiles.ContainsKey(name)
+                ? $"The profile '{name}' is defined in holysheet.json, not locally. Edit that file to remove it."
+                : $"The profile '{name}' does not exist. {(local.Profiles.Count == 0 ? "No local profile is defined." : "Local profiles: " + string.Join(", ", local.Profiles.Keys) + ".")}");
+            return Program.ExitError;
+        }
+
+        if (local.Selected == name)
+        {
+            local.Selected = null;
+        }
+
+        local.Save(config.BaseDirectory);
+        console.Document(JsonValue.Object().Set("success", true).Set("profile", name));
+        console.Info($"removed the local profile '{name}'");
         return Program.ExitSuccess;
     }
 

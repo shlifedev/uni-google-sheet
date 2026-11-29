@@ -173,6 +173,7 @@ namespace HolySheet.Editor
             ["Checked"] = "검사 완료",
             ["Built"] = "빌드 완료",
             ["Up to date"] = "최신 상태",
+            ["Builds read this profile's sources."] = "빌드는 이 프로필의 소스를 읽습니다.",
             ["{0} is not in this project. The generated code will not compile until it is added."] = "이 프로젝트에 {0} 패키지가 없습니다. 추가하기 전에는 생성된 코드가 컴파일되지 않습니다.",
 
             ["This project has no holysheet.json yet. It holds the sources and output folders; the holysheet command line reads the same file."] = "이 프로젝트에는 아직 holysheet.json이 없습니다. 소스와 출력 폴더를 담는 파일이며, holysheet 명령줄 도구도 같은 파일을 읽습니다.",

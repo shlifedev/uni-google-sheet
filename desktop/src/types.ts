@@ -103,6 +103,7 @@ export interface ProjectState {
   configPath: string | null;
   hasConfig: boolean;
   canPreviewOffline?: boolean;
+  profile?: string | null;
   config: HolySheetConfig | null;
   configError: string | null;
   unityProject: boolean;

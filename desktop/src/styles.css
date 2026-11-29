@@ -430,6 +430,18 @@ select.field {
   max-width: 420px;
 }
 
+.profile {
+  flex: none;
+  max-width: 160px;
+  padding: 0 5px;
+  margin-right: 4px;
+  line-height: 16px;
+  font-size: 11px;
+  color: var(--text-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
 .status:hover {
   background: var(--surface-2);
 }

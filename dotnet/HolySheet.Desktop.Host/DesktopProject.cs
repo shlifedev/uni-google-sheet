@@ -131,13 +131,29 @@ public sealed class DesktopProject
             return state;
         }
 
-        state["canPreviewOffline"] = config.CanPreviewOffline();
+        HolySheetConfig run = ForRun(config);
+        state["canPreviewOffline"] = run.CanPreviewOffline();
+        state["profile"] = run.ActiveProfile;
         state["config"] = JsonNode.Parse(config.ToJson());
         state["sources"] = Json.Array(config.Sources.Select(source => (JsonNode?)SourceState(config, source)));
         string keyFile = config.Resolve(config.Signing.PrivateKeyFile ?? KeyPairWriter.DefaultFileName);
         state["keyFileExists"] = File.Exists(keyFile);
         state["keyIgnored"] = KeyPairWriter.IsIgnored(directory, Path.GetFileName(keyFile));
         return state;
+    }
+
+    private static HolySheetConfig ForRun(HolySheetConfig document)
+    {
+        try
+        {
+            var diagnostics = new DiagnosticBag();
+            HolySheetConfig run = document.ForRun(null, diagnostics);
+            return diagnostics.HasErrors ? document : run;
+        }
+        catch (JsonFormatException)
+        {
+            return document;
+        }
     }
 
     private static JsonObject SourceState(HolySheetConfig config, SourceConfig source)
@@ -223,7 +239,7 @@ public sealed class DesktopProject
     {
         try
         {
-            HolySheetConfig config = HolySheetConfig.Load(configPath);
+            HolySheetConfig config = HolySheetConfig.LoadForRun(configPath);
             using var validators = new ValidatorAssemblies();
             var options = new TableBuildOptions { LoadValidatorAssembly = validators.Load, Offline = offline, Only = only, RefreshGoogle = refreshGoogle, KeepGooglePreview = true };
             BuildResult build = copy is { } change && previous != null
@@ -327,7 +343,7 @@ public sealed class DesktopProject
     {
         try
         {
-            return _directory != null && File.Exists(ConfigPath) ? HolySheetConfig.Load(ConfigPath) : null;
+            return _directory != null && File.Exists(ConfigPath) ? HolySheetConfig.LoadForRun(ConfigPath) : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonFormatException)
         {

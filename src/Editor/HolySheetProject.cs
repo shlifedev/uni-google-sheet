@@ -89,6 +89,20 @@ namespace HolySheet.Editor
 
         public static HolySheetConfig LoadConfig() => HolySheetConfig.Load(ConfigPath);
 
+        public static HolySheetConfig ForRun(HolySheetConfig document)
+        {
+            try
+            {
+                var diagnostics = new DiagnosticBag();
+                HolySheetConfig run = document.ForRun(null, diagnostics);
+                return diagnostics.HasErrors ? document : run;
+            }
+            catch (JsonFormatException)
+            {
+                return document;
+            }
+        }
+
         public static HolySheetConfig CreateDefaultConfig()
         {
             var config = new HolySheetConfig { BaseDirectory = RootDirectory };
@@ -160,7 +174,7 @@ namespace HolySheet.Editor
         {
             try
             {
-                HolySheetConfig config = HolySheetConfig.Load(configPath);
+                HolySheetConfig config = HolySheetConfig.LoadForRun(configPath);
                 var options = new TableBuildOptions { ValidatorTypes = validators, Offline = offline, RefreshGoogle = refreshGoogle, Pipeline = pipeline, Only = only, CredentialProviders = providers, KeepGooglePreview = true };
                 BuildResult build = copy is { } change && previous != null
                     ? GoogleTabCopies.ChangeAsync(config, previous, change.Workbook, change.Sheet, change.UseLocal, options).GetAwaiter().GetResult()
