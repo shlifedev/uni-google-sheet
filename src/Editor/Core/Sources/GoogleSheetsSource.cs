@@ -113,8 +113,10 @@ namespace HolySheet.Core.Sources
                 bool hasCredentials = apiKey != null || bearer != null;
 
                 long? version = KnownVersion ?? (hasCredentials && remoteCacheDirectory != null ? await TryGetVersionAsync(client, id, apiKey, bearer, cancellationToken).ConfigureAwait(false) : null);
+                // A Drive version identifies the remote file, but the configured name and tabs determine its local view.
+                string sourceKey = GoogleLocalCopies.SourceKey(source);
                 // A manual refresh reads the cells themselves: Drive can still report the previous version after an edit.
-                if (!RefreshGoogle && version != null && RemoteCopy.TryLoad(remoteCacheDirectory, id, version.Value) is { } copy)
+                if (!RefreshGoogle && version != null && RemoteCopy.TryLoad(remoteCacheDirectory, id, version.Value, sourceKey) is { } copy)
                 {
                     string name = title ?? copy.Title;
                     if (only != null && !only.Touches(name))
@@ -196,16 +198,17 @@ namespace HolySheet.Core.Sources
                 }
 
                 WriteSnapshot(workbookName, fetched.Select(tab => tab.Name).ToList(), fetched.Select(tab => tab.Text).ToList(), complete);
+                if (RefreshGoogle) RemoteCopy.InvalidateFile(remoteCacheDirectory, id);
                 if (version != null)
                 {
                     if (complete && (RefreshGoogle || !fetched.Any(tab => File.Exists(localCopies.CsvPath(id, tab.Name)))))
                     {
-                        RemoteCopy.Save(remoteCacheDirectory, id, version.Value, workbookName, fetched);
+                        RemoteCopy.Save(remoteCacheDirectory, id, version.Value, workbookName, fetched, sourceKey);
                     }
                     else
                     {
                         // Some tabs are now newer than the copy: it no longer matches any single version.
-                        RemoteCopy.Invalidate(remoteCacheDirectory, id);
+                        RemoteCopy.Invalidate(remoteCacheDirectory, id, sourceKey);
                     }
                 }
 
@@ -433,7 +436,15 @@ namespace HolySheet.Core.Sources
         private async Task<List<(string Name, string Text)>> FetchXlsxExportAsync(HttpClient client, string id, string workbookName, string? bearer, CancellationToken cancellationToken)
         {
             Workbook workbook = await LoadViaXlsxExportAsync(client, id, workbookName, cancellationToken, bearer).ConfigureAwait(false);
-            return workbook.Sheets.Select(sheet => (sheet.Name, CsvWriter.Write(sheet.ToGrid()))).ToList();
+            IEnumerable<Sheet> sheets = workbook.Sheets;
+            if (source.Sheets.Count > 0)
+            {
+                var byName = workbook.Sheets.ToDictionary(sheet => sheet.Name, StringComparer.Ordinal);
+                sheets = source.Sheets.Select(tab => byName.TryGetValue(tab.Name, out Sheet sheet) ? sheet
+                    : throw new GoogleSourceException($"The exported workbook has no tab named '{tab.Name}'.", "Check the tab names in the source settings."));
+            }
+
+            return sheets.Select(sheet => (sheet.Name, CsvWriter.Write(sheet.ToGrid()))).ToList();
         }
 
         public static string SpreadsheetLink(string id) => "https://docs.google.com/spreadsheets/d/" + Uri.EscapeDataString(id) + "/edit";
