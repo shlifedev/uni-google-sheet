@@ -12,7 +12,7 @@ namespace Sample.MessagePackData
 {
     public sealed partial class GameTables : global::HolySheet.ITableSet
     {
-        public const string SchemaHash = "0ffb73b0f9c709c7c8055277253f5c63090104dd68b18ee5d452375120087ef4";
+        public const string SchemaHash = "c8c85ed9ba99dc7ba6bd16238a2764b43f06f0834c0a94a10c4eb24ef2892101";
 
         public const string Serializer = "messagepack";
 

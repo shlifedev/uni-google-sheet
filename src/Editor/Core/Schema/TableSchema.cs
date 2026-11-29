@@ -10,6 +10,8 @@ namespace HolySheet.Core.Schema
 {
     public sealed class ColumnSchema
     {
+        public const char GroupSeparator = '.';
+
         public ColumnSchema(string field, ColumnType type, ColumnRole role, string comment, Cell nameCell, IReadOnlyList<int> sourceIndexes)
         {
             Field = field;
@@ -18,9 +20,16 @@ namespace HolySheet.Core.Schema
             Comment = comment;
             NameCell = nameCell;
             SourceIndexes = sourceIndexes;
+            int separator = field.IndexOf(GroupSeparator);
+            Group = separator < 0 ? null : field.Substring(0, separator);
+            Member = separator < 0 ? field : field.Substring(separator + 1);
         }
 
         public string Field { get; }
+
+        public string? Group { get; }
+
+        public string Member { get; }
 
         public ColumnType Type { get; }
 
@@ -33,6 +42,38 @@ namespace HolySheet.Core.Schema
         public IReadOnlyList<int> SourceIndexes { get; }
 
         public int StoredMemberCount => Type is { Kind: ColumnKind.Reference, IsOptional: true } ? 2 : 1;
+
+        public string StorageName => Group == null ? StorageNameOf(Field) : StorageNameOf(Group) + "__" + char.ToLowerInvariant(Member[0]) + Member.Substring(1);
+
+        public string HasStorageName => StorageName + "__has";
+
+        public static string StorageNameOf(string name) => "_" + char.ToLowerInvariant(name[0]) + name.Substring(1);
+    }
+
+    public sealed class GroupSchema
+    {
+        public const string TypeSuffix = "Fields";
+
+        public const string RowField = "_row";
+
+        public GroupSchema(string name, int index, IReadOnlyList<int> columnIndexes)
+        {
+            Name = name;
+            Index = index;
+            ColumnIndexes = columnIndexes;
+        }
+
+        public string Name { get; }
+
+        public int Index { get; }
+
+        public IReadOnlyList<int> ColumnIndexes { get; }
+
+        public string TypeName => Name + TypeSuffix;
+
+        public string StorageName => HasStorageName(Name);
+
+        public static string HasStorageName(string group) => ColumnSchema.StorageNameOf(group) + "__has";
     }
 
     public enum TableKind
@@ -58,6 +99,8 @@ namespace HolySheet.Core.Schema
 
         public IReadOnlyList<ColumnSchema> Indexes { get; }
 
+        public IReadOnlyList<GroupSchema> Groups { get; }
+
         public ColumnSchema? PrimaryKey => Keys.Count > 0 ? Keys[0] : null;
 
         public string Hash { get; internal set; } = "";
@@ -71,7 +114,43 @@ namespace HolySheet.Core.Schema
             Columns = columns;
             Keys = columns.Where(column => column.Role == ColumnRole.Key).ToList();
             Indexes = columns.Where(column => column.Role == ColumnRole.Index).ToList();
+
+            var groups = new List<GroupSchema>();
+            var starts = new GroupSchema?[columns.Count];
+            var members = new List<int>();
+            for (int index = 0; index < columns.Count; index++)
+            {
+                string? groupName = columns[index].Group;
+                if (groupName == null)
+                {
+                    continue;
+                }
+
+                if (index > 0 && columns[index - 1].Group == groupName)
+                {
+                    members.Add(index);
+                    continue;
+                }
+
+                if (groups.Any(existing => existing.Name == groupName))
+                {
+                    throw new ArgumentException($"The columns of the group '{groupName}' of table '{name}' are not next to each other.", nameof(columns));
+                }
+
+                members = new List<int> { index };
+                starts[index] = new GroupSchema(groupName, groups.Count, members);
+                groups.Add(starts[index]!);
+            }
+
+            Groups = groups;
+            _groupStarts = starts;
         }
+
+        private readonly GroupSchema?[] _groupStarts;
+
+        public GroupSchema? GroupStartingAt(int columnIndex) => _groupStarts[columnIndex];
+
+        public GroupSchema? FindGroup(string name) => Groups.FirstOrDefault(group => group.Name == name);
 
         public string RowTypeName => Name + "Row";
 
@@ -79,20 +158,23 @@ namespace HolySheet.Core.Schema
 
         public string RefTypeName => Name + "Ref";
 
-        public int StoredMemberCount => Columns.Sum(column => column.StoredMemberCount);
+        public int StoredMemberCount => Columns.Sum(column => column.StoredMemberCount) + Groups.Count;
     }
 
     public sealed class RowData
     {
-        public RowData(object[] values, Cell[] cells)
+        public RowData(object[] values, Cell[] cells, bool[]? groups = null)
         {
             Values = values;
             Cells = cells;
+            Groups = groups ?? Array.Empty<bool>();
         }
 
         public object[] Values { get; }
 
         public Cell[] Cells { get; }
+
+        public bool[] Groups { get; }
     }
 
     public sealed class TableData
@@ -150,8 +232,14 @@ namespace HolySheet.Core.Schema
         private static void AppendTable(StringBuilder builder, TableSchema table)
         {
             builder.Append("table ").Append(table.Name).Append(table.Kind == TableKind.Config ? " config" : "").Append('\n');
-            foreach (ColumnSchema column in table.Columns)
+            for (int index = 0; index < table.Columns.Count; index++)
             {
+                ColumnSchema column = table.Columns[index];
+                if (table.GroupStartingAt(index) is { } group)
+                {
+                    builder.Append("  group ").Append(group.Name).Append('\n');
+                }
+
                 builder.Append("  column ").Append(column.Field).Append(' ').Append(column.Type.CanonicalName);
                 builder.Append(column.Role switch { ColumnRole.Key => " key", ColumnRole.Index => " index", _ => "" });
                 if (column.Type.Kind == ColumnKind.Reference)
@@ -165,6 +253,17 @@ namespace HolySheet.Core.Schema
 
         private static void AppendEnum(StringBuilder builder, EnumDefinition definition)
         {
+            if (definition.IsText)
+            {
+                builder.Append("names ").Append(definition.Name).Append('\n');
+                foreach (EnumMember member in definition.Members)
+                {
+                    builder.Append("  member ").Append(member.Name).Append(" \"").Append((member.Text ?? "").Replace("\\", "\\\\").Replace("\n", "\\n").Replace("\"", "\\\"")).Append("\"\n");
+                }
+
+                return;
+            }
+
             builder.Append("enum ").Append(definition.Name).Append(' ').Append(Scalars.CSharpName(definition.Underlying)).Append(definition.IsFlags ? " flags" : "").Append('\n');
             foreach (EnumMember member in definition.Members)
             {

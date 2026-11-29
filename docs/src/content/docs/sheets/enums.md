@@ -91,6 +91,44 @@ HolySheet 창의 목록에서 **Enums**를 누르면 정의한 enum과 실제로
 MonsterRow goblin = tables.Monster.Get((int)EMonsterId.Goblin);
 ```
 
-- 매핑 열을 쓰려면 테이블에 정수 키가 있어야 합니다.
+- 매핑 열을 쓰려면 테이블의 첫 번째 키가 정수이거나 `string`이어야 합니다. `string` 키는 [아래](#키가-글자인-테이블)에서 설명합니다.
 - 이름이 필요 없는 행은 칸을 비워 둡니다. 같은 이름을 두 번 쓸 수는 없습니다.
 - 매핑 열 자체는 데이터로 저장되지 않습니다. `MonsterRow`에 `Code` 필드는 생기지 않습니다.
+
+### 키가 글자인 테이블
+
+키가 `Key<string>`인 테이블에서는 enum 대신 **글자 상수 묶음**이 만들어집니다. enum의 값은 숫자여야 하기 때문입니다. 쓰는 방법은 같습니다.
+
+| `Key<string>` | `Mapping<PropId>` | `string` |
+| --- | --- | --- |
+| Id | Code | Name |
+| 물체 ID | 코드에서 쓸 이름 | 이름 |
+| wall | Wall | 벽 |
+| door | Door | 문 |
+| bush | | 덤불 |
+
+이 시트에서 다음 클래스가 만들어집니다.
+
+```csharp
+public static class PropId
+{
+    public const string Wall = "wall";
+    public const string Door = "door";
+}
+```
+
+코드에서는 따옴표로 적던 키를 이 상수로 바꿔 씁니다. 상수이므로 `switch`의 `case`에도 쓸 수 있습니다.
+
+```csharp
+PropRow wall = tables.Prop.Get(PropId.Wall);
+
+switch (prop.Id)
+{
+    case PropId.Wall: /* … */ break;
+    case PropId.Door: /* … */ break;
+}
+```
+
+- 시트에서 행을 지우거나 이름을 지우면 그 상수가 사라져, 쓰던 코드가 컴파일되지 않습니다. 오타와 지워진 행을 게임을 실행하기 전에 잡습니다.
+- 키를 `wall`에서 `stone_wall`로 바꿔도 이름 `Wall`이 그대로면 코드는 고칠 필요가 없습니다.
+- 이 묶음은 enum이 아니므로 열의 타입(`Enum<PropId>`)으로 쓸 수 없습니다. 다른 테이블에서 이 행을 가리키려면 `Ref<Prop>`을 씁니다.

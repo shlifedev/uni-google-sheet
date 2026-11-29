@@ -68,21 +68,21 @@ def main(path):
     ])
 
     add_sheet(workbook, "Monster", [
-        ["Key<int>", "Mapping<EMonsterId>", "string", "int", "Ref<Item>[]", "Ref<Item>?", "Ref<Item>", "Enum<EItemKind>[]", "Index<string>"],
-        ["Id", "Code", "Name", "Hp", "Drops", "Rare", "Weapon", "Weak", "Zone"],
-        ["Monster id", "Name in code", "Display name", "Hit points", "Items it can drop", "Rare drop, if any", "Weapon it carries", "Kinds of item it is weak to", "Where it lives"],
-        [1, "Slime", "Slime", 30, "2001", None, 1001, None, "meadow"],
-        [2, "Goblin", "Goblin", 80, "1001,2001", 1002, 1001, "Weapon", "meadow"],
-        [3, "Dragon", "Dragon", 5000, "9001,9002,3001", 9001, 9001, "Weapon,Consumable", "volcano"],
+        ["Key<int>", "Mapping<EMonsterId>", "string", "int", "Ref<Item>[]", "Ref<Item>?", "Ref<Item>", "Enum<EItemKind>[]", "Index<string>", "Ref<Item>", "int", "Ref<Item>?", "int[]"],
+        ["Id", "Code", "Name", "Hp", "Drops", "Rare", "Weapon", "Weak", "Zone", "Loot.Item", "Loot.Count", "Loot.Bonus", "Loot.Rolls"],
+        ["Monster id", "Name in code", "Display name", "Hit points", "Items it can drop", "Rare drop, if any", "Weapon it carries", "Kinds of item it is weak to", "Where it lives", "Item it always gives", "How many of it", "Extra item, if any", "Dice rolled for more"],
+        [1, "Slime", "Slime", 30, "2001", None, 1001, None, "meadow", None, None, None, None],
+        [2, "Goblin", "Goblin", 80, "1001,2001", 1002, 1001, "Weapon", "meadow", 2001, 2, None, None],
+        [3, "Dragon", "Dragon", 5000, "9001,9002,3001", 9001, 9001, "Weapon,Consumable", "volcano", 9001, 1, 9002, "6,6"],
     ])
 
     add_sheet(workbook, "Text", [
-        ["Key<string>", "string", "string"],
-        ["Id", "Ko", "En"],
-        ["Text id", "Korean", "English"],
-        ["ui.start", "시작", "Start"],
-        ["ui.quit", "종료", "Quit"],
-        ["ui.empty", None, None],
+        ["Key<string>", "Mapping<TextId>", "string", "string"],
+        ["Id", "Code", "Ko", "En"],
+        ["Text id", "Name in code", "Korean", "English"],
+        ["ui.start", "Start", "시작", "Start"],
+        ["ui.quit", "Quit", "종료", "Quit"],
+        ["ui.empty", None, None, None],
     ])
 
     add_sheet(workbook, "Game.Config", [

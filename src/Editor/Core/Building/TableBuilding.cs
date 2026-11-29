@@ -12,11 +12,6 @@ namespace HolySheet.Core.Building
     {
         public const int MaxStoredMembers = 249;
 
-        private static readonly HashSet<string> ReservedFields = new(StringComparer.Ordinal)
-        {
-            "ToString", "Equals", "GetHashCode", "GetType", "MemberwiseClone", "Finalize", "ReferenceEquals"
-        };
-
         public static List<(TableSchema Schema, RawTable Raw)> Build(IReadOnlyList<RawTable> tables, TypeResolver resolver, DiagnosticBag diagnostics)
         {
             var keyTypes = new Dictionary<string, ColumnType?>(StringComparer.Ordinal);
@@ -69,6 +64,10 @@ namespace HolySheet.Core.Building
             var byField = new Dictionary<string, int>(StringComparer.Ordinal);
             var byFieldIgnoringCase = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var mergedSources = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            var plainNames = new HashSet<string>(StringComparer.Ordinal);
+            var groupNames = new HashSet<string>(StringComparer.Ordinal);
+            var namesIgnoringCase = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string rowType = table.Name + "Row";
             bool valid = true;
             for (int index = 0; index < table.Columns.Count; index++)
             {
@@ -86,16 +85,34 @@ namespace HolySheet.Core.Building
                 }
 
                 string field = raw.Name;
-                if (!Identifier.IsValid(field))
+                string[] parts = field.Split(ColumnSchema.GroupSeparator);
+                if (parts.Length > 2)
                 {
-                    diagnostics.AddError(raw.NameCell, $"'{field}' cannot be used as a field name.", Identifier.Rule);
+                    diagnostics.AddError(raw.NameCell, $"'{field}' has more than one dot.", "A group is one level deep: write Group.Field, for example Drop.Amount.");
                     valid = false;
                     continue;
                 }
 
-                if (ReservedFields.Contains(field) || field == table.Name + "Row")
+                if (!parts.All(Identifier.IsValid))
                 {
-                    diagnostics.AddError(raw.NameCell, $"'{field}' is a name the generated row class already uses.", "Choose another field name.");
+                    diagnostics.AddError(raw.NameCell, $"'{field}' cannot be used as a field name.",
+                        parts.Length == 2 ? "Group.Field puts the column in a group; both names follow the same rule. " + Identifier.Rule : Identifier.Rule);
+                    valid = false;
+                    continue;
+                }
+
+                string? group = parts.Length == 2 ? parts[0] : null;
+                string name = parts[0];
+                if (Identifier.IsObjectMember(name) || name == rowType)
+                {
+                    diagnostics.AddError(raw.NameCell, $"'{name}' is a name the generated row class already uses.", group == null ? "Choose another field name." : "Choose another group name.");
+                    valid = false;
+                    continue;
+                }
+
+                if (group != null && (Identifier.IsObjectMember(parts[1]) || parts[1] == group + GroupSchema.TypeSuffix || parts[1] == GroupSchema.RowField))
+                {
+                    diagnostics.AddError(raw.NameCell, $"'{parts[1]}' is a name the generated type '{group}{GroupSchema.TypeSuffix}' already uses.", "Choose another name after the dot.");
                     valid = false;
                     continue;
                 }
@@ -114,10 +131,23 @@ namespace HolySheet.Core.Building
                     continue;
                 }
 
+                if (group != null && expression.Role != ColumnRole.None)
+                {
+                    diagnostics.AddError(raw.TypeCell, $"'{field}' is in the group '{group}', so it cannot be a key or an index.", "Take the column out of the group: give it a name without a dot.");
+                    valid = false;
+                    continue;
+                }
+
                 if (byField.TryGetValue(field, out int existingIndex))
                 {
                     ColumnSchema existing = columns[existingIndex];
-                    if (existing.Role != ColumnRole.None || expression.Role != ColumnRole.None)
+                    if (group != null)
+                    {
+                        diagnostics.AddError(raw.NameCell, $"The field '{field}' appears more than once, but a column of a group cannot repeat.",
+                            "Rename one of the columns. For several values in one cell, make the type an array, for example int[].");
+                        valid = false;
+                    }
+                    else if (existing.Role != ColumnRole.None || expression.Role != ColumnRole.None)
                     {
                         diagnostics.AddError(raw.NameCell, $"The field '{field}' appears more than once, but a key or index column must be a single column.", "Rename one of the columns.");
                         valid = false;
@@ -144,6 +174,22 @@ namespace HolySheet.Core.Building
                     continue;
                 }
 
+                if ((group == null ? groupNames : plainNames).Contains(name))
+                {
+                    diagnostics.AddError(raw.NameCell, $"'{name}' is used both as a field and as a group ('{name}.…').", "A field and a group cannot share a name. Rename one of them.");
+                    valid = false;
+                    continue;
+                }
+
+                if (namesIgnoringCase.TryGetValue(name, out string? similar) && similar != name)
+                {
+                    diagnostics.AddError(raw.NameCell, $"The names '{similar}' and '{name}' differ only by letter case.", "Rename one of them.");
+                    valid = false;
+                    continue;
+                }
+
+                (group == null ? plainNames : groupNames).Add(name);
+                namesIgnoringCase[name] = name;
                 byField.Add(field, columns.Count);
                 byFieldIgnoringCase.Add(field, field);
                 mergedSources[field] = new List<int> { index };
@@ -161,6 +207,20 @@ namespace HolySheet.Core.Building
                 return null;
             }
 
+            if (groupNames.Count > 0)
+            {
+                columns = columns.Select((column, position) => (column, position))
+                    .OrderBy(entry => entry.column.Group == null ? entry.position : byField[columns.First(first => first.Group == entry.column.Group).Field])
+                    .ThenBy(entry => entry.position)
+                    .Select(entry => entry.column)
+                    .ToList();
+            }
+
+            if (!ClaimGeneratedNames(columns, diagnostics))
+            {
+                return null;
+            }
+
             var schema = new TableSchema(table.Name, table.Kind, table.Location, columns);
             if (schema.StoredMemberCount > MaxStoredMembers)
             {
@@ -170,6 +230,47 @@ namespace HolySheet.Core.Building
             }
 
             return schema;
+        }
+
+        private static bool ClaimGeneratedNames(List<ColumnSchema> columns, DiagnosticBag diagnostics)
+        {
+            var owners = new Dictionary<string, string>(StringComparer.Ordinal);
+            bool valid = true;
+            void Claim(string name, string owner, Cell cell)
+            {
+                if (!owners.TryGetValue(name, out string? first))
+                {
+                    owners.Add(name, owner);
+                }
+                else if (first != owner)
+                {
+                    diagnostics.AddError(cell, $"'{first}' and '{owner}' both need the name '{name}' in the generated row class.", "Rename one of them.");
+                    valid = false;
+                }
+            }
+
+            foreach (ColumnSchema column in columns)
+            {
+                if (column.Group is { } group)
+                {
+                    string owner = group + ColumnSchema.GroupSeparator + "*";
+                    Claim(group, owner, column.NameCell);
+                    Claim(group + GroupSchema.TypeSuffix, owner, column.NameCell);
+                    Claim(GroupSchema.HasStorageName(group), owner, column.NameCell);
+                }
+                else
+                {
+                    Claim(column.Field, column.Field, column.NameCell);
+                }
+
+                Claim(column.StorageName, column.Field, column.NameCell);
+                if (column.Type is { Kind: ColumnKind.Reference, IsOptional: true })
+                {
+                    Claim(column.HasStorageName, column.Field, column.NameCell);
+                }
+            }
+
+            return valid;
         }
     }
 
@@ -356,16 +457,48 @@ namespace HolySheet.Core.Building
         {
             var rows = new List<RowData>(raw.Rows.Count);
             var elements = new List<object>();
+            var groupOf = new GroupSchema?[schema.Columns.Count];
+            foreach (GroupSchema group in schema.Groups)
+            {
+                foreach (int member in group.ColumnIndexes)
+                {
+                    groupOf[member] = group;
+                }
+            }
+
             foreach (Cell[] source in raw.Rows)
             {
                 var values = new object[schema.Columns.Count];
                 var cells = new Cell[schema.Columns.Count];
+                bool[]? filled = schema.Groups.Count == 0 ? null : new bool[schema.Groups.Count];
+                foreach (GroupSchema group in schema.Groups)
+                {
+                    filled![group.Index] = group.ColumnIndexes.Any(member => !source[schema.Columns[member].SourceIndexes[0]].IsBlank);
+                }
+
                 bool valid = true;
                 for (int index = 0; index < schema.Columns.Count; index++)
                 {
                     ColumnSchema column = schema.Columns[index];
                     Cell cell = source[column.SourceIndexes[0]];
                     cells[index] = cell;
+                    if (groupOf[index] is { } owner)
+                    {
+                        if (!filled![owner.Index])
+                        {
+                            values[index] = EmptyValue(column.Type);
+                            continue;
+                        }
+
+                        if (cell.IsBlank && !MayStayEmptyInGroup(column.Type))
+                        {
+                            diagnostics.AddError(cell, $"'{owner.Name}' is filled in on this row, but '{column.Field}' is empty.",
+                                $"Fill in every {owner.Name}.* cell of the row, or leave them all empty. Only Ref<...>? and array columns of a group may stay empty.");
+                            valid = false;
+                            continue;
+                        }
+                    }
+
                     if (column.SourceIndexes.Count > 1)
                     {
                         elements.Clear();
@@ -412,7 +545,7 @@ namespace HolySheet.Core.Building
 
                 if (valid)
                 {
-                    rows.Add(new RowData(values, cells));
+                    rows.Add(new RowData(values, cells, filled));
                 }
             }
 
@@ -423,6 +556,23 @@ namespace HolySheet.Core.Building
             }
 
             return new TableData(schema, rows);
+        }
+
+        private static bool MayStayEmptyInGroup(ColumnType type) => type.IsArray || type is { Kind: ColumnKind.Reference, IsOptional: true };
+
+        private static object EmptyValue(ColumnType type)
+        {
+            if (type.IsArray)
+            {
+                return Array.Empty<object>();
+            }
+
+            return type.Kind switch
+            {
+                ColumnKind.Reference => RefValue.None,
+                ColumnKind.Enum => 0L,
+                _ => Scalars.Default(type.Scalar)
+            };
         }
 
         private static void WarnIfAmbiguous(ColumnSchema column, Cell cell, char arraySeparator, DiagnosticBag diagnostics)

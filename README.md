@@ -89,6 +89,7 @@ so an xlsx file, a CSV folder and a Google spreadsheet holding the same sheets b
 | Any header cell of a column starts with `#` or `~` | The column is ignored. |
 | The first cell of a row (column A) starts with `#` or `~` | The row is ignored. Blank rows are ignored too. |
 | The same field name on several columns | The columns become one array, left to right. |
+| A dot in a field name (`Drop.Item`, `Drop.Count`) | The columns that share the name before the dot become one group: `row.Drop`. See [Groups](#groups). |
 
 Header rows default to `type`, `name`, `comment`. Set `sheet.header` to reorder them
 (`["comment", "name", "type"]`) or to drop the comment row.
@@ -107,7 +108,7 @@ row; a byte order mark is ignored; nothing is trimmed. Google Sheets are fetched
 | `Key<T>` | lookup | Unique. The first key is the primary key (`Get`, `Find`, `TryGet`, `Contains`, indexer); others get `GetByField`. Integers, text or enums. |
 | `Index<T>` | lookup | Not unique: `ListByField(value)` returns every matching row. |
 | `Ref<Table>` | `TableRef` | The key of a row in another table; checked at build time. `Ref<Table>?` allows an empty cell; `Ref<Table>[]` is an array of keys. |
-| `Mapping<EName>` | an enum | The column's text becomes enum members whose values are the row keys. Not stored. |
+| `Mapping<EName>` | an enum, or text constants | The column's text names the rows. On a whole-number key it becomes enum members whose values are the row keys; on a text key, a static class of `const string` whose values are the row keys. Not stored. |
 
 ### Arrays
 
@@ -133,6 +134,33 @@ The build warns about two cells that parse but probably mean something else:
 
 `sheet.arraySeparator` changes the separator (one character). Projects whose `holysheet.json` says `"|"` keep reading `1|2|3`;
 `[1, 2]` and quoted elements work with any separator.
+
+### Groups
+
+Columns that belong together take a field name with one dot. `Drop.Item` and `Drop.Count` form the group `Drop`:
+
+| `Key<int>` | `string` | `Ref<Item>` | `int` |
+|---|---|---|---|
+| Id | Name | Drop.Item | Drop.Count |
+| 1 | Slime | | |
+| 2 | Goblin | 2001 | 2 |
+
+A row either fills the group or leaves it empty, and the generated code says which:
+
+```csharp
+if (goblin.Drop is { } drop)                    // MonsterRow.DropFields? Drop; null for the slime
+    Give(tables.Item.Get(drop.Item), drop.Count);
+```
+
+- A row that leaves every cell of the group empty has no value for it: `row.Drop` is `null`.
+- A row that fills some cells and leaves others empty is an error at the empty cell. Only `Ref<Table>?` and array
+  columns may stay empty in a filled group.
+- The group's type is nested in the row class and named after the group: `MonsterRow.DropFields`. A table therefore
+  cannot have both a group `Drop` and a field named `Drop` or `DropFields`.
+- A group is one level deep, and its columns cannot be keys or indexes, nor repeat a field name. The columns need
+  not be next to each other, and may come from a `Table.Col.Anything` sheet.
+- In a [validation rule](#project-validation-rules), `row.Has("Drop")` tells whether a row fills the group, and
+  `row.Get<int>("Drop.Count")` reads one of its columns.
 
 Every problem is reported with its cell and a fix, and a build with any error writes nothing:
 

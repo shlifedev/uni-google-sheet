@@ -13,7 +13,7 @@ namespace Sample.MemoryPackData
     {
         public const string TableName = "Monster";
 
-        public const string SchemaHash = "f4c4f7597411d0a56ab026265aad65673c3971744652bc748d32f7d9a87cb428";
+        public const string SchemaHash = "7bc5bcbba81f9cf45b0ee56a58a35b224cae3899dc7465adeb0713af2022f057";
 
         private readonly MonsterRow[] _rows;
         private readonly Dictionary<int, MonsterRow> _byId;

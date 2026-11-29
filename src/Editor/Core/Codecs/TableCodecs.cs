@@ -65,6 +65,11 @@ namespace HolySheet.Core.Codecs
                 {
                     ColumnType type = schema.Columns[index].Type;
                     object value = row.Values[index];
+                    if (schema.GroupStartingAt(index) is { } group)
+                    {
+                        writer.Byte(row.Groups[group.Index] ? (byte)1 : (byte)0);
+                    }
+
                     if (type.IsArray)
                     {
                         var elements = (object[])value;
@@ -185,6 +190,11 @@ namespace HolySheet.Core.Codecs
                 {
                     ColumnType type = schema.Columns[index].Type;
                     object value = row.Values[index];
+                    if (schema.GroupStartingAt(index) is { } group)
+                    {
+                        writer.Byte(row.Groups[group.Index] ? (byte)0xc3 : (byte)0xc2);
+                    }
+
                     if (type.IsArray)
                     {
                         var elements = (object[])value;

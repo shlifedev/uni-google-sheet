@@ -52,6 +52,9 @@ namespace HolySheet.Core
 
         internal int Index(string field) => _fields.TryGetValue(field, out int index) ? index
             : throw new ArgumentException($"Table '{_data.Schema.Name}' has no field '{field}'.");
+
+        internal int GroupIndex(string group) => _data.Schema.FindGroup(group)?.Index
+            ?? throw new ArgumentException($"Table '{_data.Schema.Name}' has no group '{group}'.");
     }
 
     public readonly struct ValidationRow
@@ -72,6 +75,8 @@ namespace HolySheet.Core
         }
 
         public T[] GetArray<T>(string field) => Array.ConvertAll((object[])_row.Values[_table.Index(field)], value => (T)value);
+
+        public bool Has(string group) => _row.Groups[_table.GroupIndex(group)];
 
         internal Cell Cell(string field) => _row.Cells[_table.Index(field)];
     }

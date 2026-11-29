@@ -90,6 +90,15 @@ foreach (int itemId in goblin.Drops)
 ItemRow? rare = tables.Item.Find(goblin.Rare);   // 가죽 갑옷
 ```
 
+## 묶음 읽기
+
+[묶은 열](../../sheets/groups/)은 묶음 이름으로 한꺼번에 읽습니다. 그 행이 묶음을 비워 두었으면 `null`입니다.
+
+```csharp
+if (goblin.Drop is { } drop)
+    Debug.Log($"{tables.Item.Get(drop.Item).Name} x{drop.Count}");
+```
+
 ## 설정 테이블 읽기
 
 [설정 테이블](../../sheets/splitting/#설정-테이블)은 행이 하나뿐이므로 `Value`로 바로 읽습니다.

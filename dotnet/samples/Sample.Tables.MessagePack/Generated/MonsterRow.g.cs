@@ -20,6 +20,12 @@ namespace Sample.MessagePackData
         [Key(6)] private int _weapon;
         [Key(7)] private EItemKind[] _weak = Array.Empty<EItemKind>();
         [Key(8)] private string _zone = "";
+        [Key(9)] private bool _loot__has;
+        [Key(10)] private int _loot__item;
+        [Key(11)] private int _loot__count;
+        [Key(12)] private bool _loot__bonus__has;
+        [Key(13)] private int _loot__bonus;
+        [Key(14)] private int[] _loot__rolls = Array.Empty<int>();
 
         [SerializationConstructor]
         private MonsterRow()
@@ -50,6 +56,31 @@ namespace Sample.MessagePackData
         /// <summary>Where it lives</summary>
         [IgnoreMember] public string Zone => _zone;
 
+        /// <summary>The Loot.* columns as one value. Null on a row that leaves them all empty.</summary>
+        [IgnoreMember] public LootFields? Loot => _loot__has ? new LootFields(this) : null;
+
         public override string ToString() => "Monster(" + _id + ")";
+
+        public readonly struct LootFields
+        {
+            private readonly MonsterRow _row;
+
+            internal LootFields(MonsterRow row)
+            {
+                _row = row;
+            }
+
+            /// <summary>Item it always gives</summary>
+            public ItemRef Item => new ItemRef(true, _row._loot__item);
+
+            /// <summary>How many of it</summary>
+            public int Count => _row._loot__count;
+
+            /// <summary>Extra item, if any</summary>
+            public ItemRef Bonus => new ItemRef(_row._loot__bonus__has, _row._loot__bonus);
+
+            /// <summary>Dice rolled for more</summary>
+            public global::HolySheet.ReadOnlyArray<int> Rolls => new global::HolySheet.ReadOnlyArray<int>(_row._loot__rolls);
+        }
     }
 }

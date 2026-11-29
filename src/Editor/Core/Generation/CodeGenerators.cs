@@ -113,8 +113,6 @@ namespace HolySheet.Core.Generation
             return builder.Append('"').ToString();
         }
 
-        public static string StorageName(string field) => "_" + char.ToLowerInvariant(field[0]) + field[1..];
-
         /// <summary>A camelCase parameter name that cannot be a keyword.</summary>
         public static string ParameterName(string field) => "@" + char.ToLowerInvariant(field[0]) + field[1..];
     }
@@ -129,10 +127,16 @@ namespace HolySheet.Core.Generation
             writer.Open($"public sealed partial class {schema.RowTypeName}");
 
             int order = 0;
-            foreach (ColumnSchema column in schema.Columns)
+            for (int index = 0; index < schema.Columns.Count; index++)
             {
+                ColumnSchema column = schema.Columns[index];
+                if (schema.GroupStartingAt(index) is { } group)
+                {
+                    writer.Line($"{codec.FieldAttribute(order++)} private bool {group.StorageName};");
+                }
+
                 ColumnType type = column.Type;
-                string storage = Code.StorageName(column.Field);
+                string storage = column.StorageName;
                 string valueType = type.CSharpValueType;
                 if (type.IsArray)
                 {
@@ -142,7 +146,7 @@ namespace HolySheet.Core.Generation
                 {
                     if (type is { Kind: ColumnKind.Reference, IsOptional: true })
                     {
-                        writer.Line($"{codec.FieldAttribute(order++)} private bool {storage}__has;");
+                        writer.Line($"{codec.FieldAttribute(order++)} private bool {column.HasStorageName};");
                     }
 
                     string initializer = valueType == "string" ? " = \"\"" : "";
@@ -154,36 +158,70 @@ namespace HolySheet.Core.Generation
             writer.Line(codec.ConstructorAttribute);
             writer.Open($"private {schema.RowTypeName}()").Close();
 
-            foreach (ColumnSchema column in schema.Columns)
+            for (int index = 0; index < schema.Columns.Count; index++)
             {
-                ColumnType type = column.Type;
-                string storage = Code.StorageName(column.Field);
-                writer.Line();
-                writer.Summary(column.Comment);
-                string ignore = codec.IgnoreAttribute;
-                if (type.IsArray)
+                ColumnSchema column = schema.Columns[index];
+                if (column.Group == null)
                 {
-                    writer.Line($"{ignore} public global::HolySheet.ReadOnlyArray<{type.CSharpValueType}> {column.Field} => new global::HolySheet.ReadOnlyArray<{type.CSharpValueType}>({storage});");
+                    writer.Line();
+                    writer.Summary(column.Comment);
+                    WriteAccessor(writer, column, codec.IgnoreAttribute + " ", "");
                 }
-                else if (type.Kind == ColumnKind.Reference)
+                else if (schema.GroupStartingAt(index) is { } group)
                 {
-                    string has = type.IsOptional ? storage + "__has" : "true";
-                    writer.Line($"{ignore} public {type.TargetTable}Ref {column.Field} => new {type.TargetTable}Ref({has}, {storage});");
-                }
-                else
-                {
-                    writer.Line($"{ignore} public {type.CSharpValueType} {column.Field} => {storage};");
+                    writer.Line();
+                    writer.Summary($"The {group.Name}.* columns as one value. Null on a row that leaves them all empty.");
+                    writer.Line($"{codec.IgnoreAttribute} public {group.TypeName}? {group.Name} => {group.StorageName} ? new {group.TypeName}(this) : null;");
                 }
             }
 
             writer.Line();
-            string identity = schema.PrimaryKey is { } key ? $" + {Code.StorageName(key.Field)} + " : " + ";
+            string identity = schema.PrimaryKey is { } key ? $" + {key.StorageName} + " : " + ";
             writer.Line(schema.PrimaryKey != null
                 ? $"public override string ToString() => \"{schema.Name}(\"{identity}\")\";"
                 : $"public override string ToString() => \"{schema.Name} row\";");
+
+            foreach (GroupSchema group in schema.Groups)
+            {
+                writer.Line();
+                writer.Open($"public readonly struct {group.TypeName}");
+                writer.Line($"private readonly {schema.RowTypeName} {GroupSchema.RowField};");
+                writer.Line();
+                writer.Open($"internal {group.TypeName}({schema.RowTypeName} row)");
+                writer.Line($"{GroupSchema.RowField} = row;");
+                writer.Close();
+                foreach (int member in group.ColumnIndexes)
+                {
+                    writer.Line();
+                    writer.Summary(schema.Columns[member].Comment);
+                    WriteAccessor(writer, schema.Columns[member], "", GroupSchema.RowField + ".");
+                }
+
+                writer.Close();
+            }
+
             writer.Close();
             writer.Close();
             return writer.ToString();
+        }
+
+        private static void WriteAccessor(CodeWriter writer, ColumnSchema column, string attribute, string owner)
+        {
+            ColumnType type = column.Type;
+            string storage = owner + column.StorageName;
+            if (type.IsArray)
+            {
+                writer.Line($"{attribute}public global::HolySheet.ReadOnlyArray<{type.CSharpValueType}> {column.Member} => new global::HolySheet.ReadOnlyArray<{type.CSharpValueType}>({storage});");
+            }
+            else if (type.Kind == ColumnKind.Reference)
+            {
+                string has = type.IsOptional ? owner + column.HasStorageName : "true";
+                writer.Line($"{attribute}public {type.TargetTable}Ref {column.Member} => new {type.TargetTable}Ref({has}, {storage});");
+            }
+            else
+            {
+                writer.Line($"{attribute}public {type.CSharpValueType} {column.Member} => {storage};");
+            }
         }
     }
 
@@ -438,6 +476,18 @@ namespace HolySheet.Core.Generation
                 }
 
                 writer.Summary(definition.Comment);
+                if (definition.IsText)
+                {
+                    writer.Open($"public static class {definition.Name}");
+                    foreach (EnumMember member in definition.Members)
+                    {
+                        writer.Line($"public const string {member.Name} = {Code.StringLiteral(member.Text ?? "")};");
+                    }
+
+                    writer.Close();
+                    continue;
+                }
+
                 if (definition.IsFlags)
                 {
                     writer.Line("[Flags]");

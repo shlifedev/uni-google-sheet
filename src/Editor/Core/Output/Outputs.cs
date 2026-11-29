@@ -266,6 +266,11 @@ namespace HolySheet.Core.Output
                 foreach (ColumnSchema column in table.Columns)
                 {
                     JsonObject columnItem = JsonValue.Object().Set("name", column.Field).Set("type", column.Type.CanonicalName);
+                    if (column.Group != null)
+                    {
+                        columnItem.Set("group", column.Group);
+                    }
+
                     if (column.Role != ColumnRole.None)
                     {
                         columnItem.Set("role", column.Role == ColumnRole.Key ? "key" : "index");
@@ -286,6 +291,11 @@ namespace HolySheet.Core.Output
                 }
 
                 item.Set("columns", JsonValue.Array(columns));
+                if (table.Groups.Count > 0)
+                {
+                    item.Set("groups", JsonValue.Array(table.Groups.Select(group => JsonValue.Object().Set("name", group.Name).Set("type", group.TypeName).Set("members", 1).ToValue())));
+                }
+
                 tableItems.Add(item.ToValue());
             }
 
@@ -294,7 +304,9 @@ namespace HolySheet.Core.Output
             foreach (EnumDefinition definition in enums)
             {
                 JsonObject item = JsonValue.Object().Set("name", definition.Name).Set("type", Scalars.CSharpName(definition.Underlying)).Set("flags", definition.IsFlags);
-                item.Set("members", JsonValue.Array(definition.Members.Select(member => JsonValue.Object().Set("name", member.Name).Set("value", member.Value).ToValue())));
+                item.Set("members", JsonValue.Array(definition.Members.Select(member => definition.IsText
+                    ? JsonValue.Object().Set("name", member.Name).Set("value", member.Text).ToValue()
+                    : JsonValue.Object().Set("name", member.Name).Set("value", member.Value).ToValue())));
                 enumItems.Add(item.ToValue());
             }
 

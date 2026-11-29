@@ -1,6 +1,6 @@
-Key<string>,string,string
-Id,Ko,En
-Text id,Korean,English
-ui.start,시작,Start
-ui.quit,종료,Quit
-ui.empty,,
+Key<string>,Mapping<TextId>,string,string
+Id,Code,Ko,En
+Text id,Name in code,Korean,English
+ui.start,Start,시작,Start
+ui.quit,Quit,종료,Quit
+ui.empty,,,

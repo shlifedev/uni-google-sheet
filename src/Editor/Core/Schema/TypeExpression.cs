@@ -167,6 +167,11 @@ namespace HolySheet.Core.Schema
 
                     if (enums.TryGetValue(expression.Name, out EnumDefinition? bare))
                     {
+                        if (bare.IsText)
+                        {
+                            return NotAnEnum(bare, out reason, out hint);
+                        }
+
                         type = ColumnType.OfEnum(bare, expression.IsArray);
                         return true;
                     }
@@ -177,6 +182,11 @@ namespace HolySheet.Core.Schema
                 case TypeExpressionKind.Enum:
                     if (enums.TryGetValue(expression.Name, out EnumDefinition? definition))
                     {
+                        if (definition.IsText)
+                        {
+                            return NotAnEnum(definition, out reason, out hint);
+                        }
+
                         type = ColumnType.OfEnum(definition, expression.IsArray);
                         return true;
                     }
@@ -199,6 +209,13 @@ namespace HolySheet.Core.Schema
                     reason = "A Mapping<...> column holds no data.";
                     return false;
             }
+        }
+
+        private static bool NotAnEnum(EnumDefinition definition, out string reason, out string hint)
+        {
+            reason = $"'{definition.Name}' is the set of text names from Mapping<{definition.Name}>, not an enum, so it cannot be the type of a column.";
+            hint = "Point at the row with Ref<Table>. Only a Mapping<...> column on a table with a whole-number key makes an enum.";
+            return false;
         }
     }
 }

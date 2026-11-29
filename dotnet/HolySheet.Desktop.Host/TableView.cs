@@ -71,7 +71,7 @@ public static class TableView
                 {
                     ["name"] = member.Name,
                     ["value"] = member.Value,
-                    ["display"] = FormatEnumValue(definition, member.Value),
+                    ["display"] = member.Text ?? FormatEnumValue(definition, member.Value),
                     ["comment"] = member.Comment
                 }))
             });

@@ -215,7 +215,7 @@ function EnumPreview({ node }: { node: TreeNode }) {
   const fields: { title: string; width: number; number: boolean; text: (row: (typeof rows)[number]) => string }[] = [
     ...(several ? [{ title: T("Enum"), width: 160, number: false, text: (row: (typeof rows)[number]) => row.definition.name }] : []),
     { title: T("Member"), width: 180, number: false, text: (row) => row.member.name },
-    { title: T("Value"), width: 120, number: true, text: (row) => row.member.display },
+    { title: T("Value"), width: 120, number: !definitions.some((definition) => definition.underlying === "string"), text: (row) => row.member.display },
     { title: T("Comment"), width: 320, number: false, text: (row) => row.member.comment },
   ];
 

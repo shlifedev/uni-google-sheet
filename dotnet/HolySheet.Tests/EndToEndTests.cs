@@ -113,6 +113,18 @@ public class EndToEndTests
         Assert.Equal(2, (int)Mem.EMonsterId.Goblin);
         Assert.Same(dragon, tables.Monster.Get((int)Mem.EMonsterId.Dragon));
 
+        Assert.Null(slime.Loot);
+        Mem.MonsterRow.LootFields goblinLoot = Assert.NotNull(goblin.Loot);
+        Assert.Equal(2001, tables.Item.Get(goblinLoot.Item).Id);
+        Assert.Equal(2, goblinLoot.Count);
+        Assert.False(goblinLoot.Bonus.HasValue);
+        Assert.True(goblinLoot.Rolls.IsEmpty);
+        Assert.True(dragon.Loot is { Count: 1 } dragonLoot && tables.Item.Get(dragonLoot.Item).Id == 9001 && tables.Item.Get(dragonLoot.Bonus).Id == 9002);
+        Assert.Equal([6, 6], dragon.Loot!.Value.Rolls.ToArray());
+
+        const string startId = Mem.TextId.Start;
+        Assert.Equal("ui.start", startId);
+        Assert.Equal("종료", tables.Text.Get(Mem.TextId.Quit).Ko);
         Assert.Equal("시작", tables.Text.Get("ui.start").Ko);
         Assert.Equal("", tables.Text.Get("ui.empty").En);
         Assert.Equal(60, tables.Game.Value.MaxLevel);
@@ -157,6 +169,8 @@ public class EndToEndTests
         string actual = Dump(Msg.GameTables.Load(messagePack.DataDirectory));
         Assert.Equal(expected, actual);
         Assert.Contains("포션 Potion", expected);
+        Assert.Contains("Loot=null", expected);
+        Assert.Contains("Loot={Item=Item(9001),Count=1,Bonus=Item(9002),Rolls=[6,6]}", expected);
         Assert.Contains("9223372036854775807", expected);
         Assert.Contains("18446744073709551615", expected);
         Assert.True(expected.Split('\n').Length > 150);
@@ -276,6 +290,8 @@ public class EndToEndTests
         DateTime date => date.ToString("O", CultureInfo.InvariantCulture) + "/" + date.Kind,
         IEnumerable items => "[" + string.Join(",", items.Cast<object>().Select(Format)) + "]",
         _ when value.GetType().Name.EndsWith("Ref") => value.ToString()!,
+        _ when value.GetType().Name.EndsWith("Fields") => "{" + string.Join(",", value.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .OrderBy(property => property.MetadataToken).Select(property => property.Name + "=" + Format(property.GetValue(value)))) + "}",
         IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
         _ => value.ToString()!
     };

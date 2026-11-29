@@ -1643,7 +1643,7 @@ namespace HolySheet.Editor
             {
                 foreach (EnumMember member in definition.Members)
                 {
-                    rows.Add(new[] { definition.Name, member.Name, FormatEnumValue(definition, member.Value), member.Comment });
+                    rows.Add(new[] { definition.Name, member.Name, member.Text ?? FormatEnumValue(definition, member.Value), member.Comment });
                 }
             }
 
@@ -1654,7 +1654,8 @@ namespace HolySheet.Editor
             }
 
             columns.Add((T("Member"), 1, 180f, false));
-            columns.Add((T("Value"), 2, 110f, true));
+            bool numbers = !definitions.Any(definition => definition.IsText);
+            columns.Add((T("Value"), 2, 110f, numbers));
             columns.Add((T("Comment"), 3, 260f, false));
 
             List<string[]> shown = rows;
@@ -1680,7 +1681,7 @@ namespace HolySheet.Editor
                         return null;
                     }
 
-                    return (field == 2 ? SortKind.Number : SortKind.Text, row => row[field]);
+                    return (field == 2 && numbers ? SortKind.Number : SortKind.Text, row => row[field]);
                 });
                 grid.ClearSelection();
                 grid.itemsSource = shown;

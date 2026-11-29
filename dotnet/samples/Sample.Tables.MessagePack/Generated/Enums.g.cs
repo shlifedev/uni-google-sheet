@@ -43,4 +43,11 @@ namespace Sample.MessagePackData
         Rare = 1,
         Epic = 2,
     }
+
+    /// <summary>Name in code</summary>
+    public static class TextId
+    {
+        public const string Start = "ui.start";
+        public const string Quit = "ui.quit";
+    }
 }

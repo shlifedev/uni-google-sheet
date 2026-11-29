@@ -13,7 +13,7 @@ namespace Sample.MessagePackData
     {
         public const string TableName = "Monster";
 
-        public const string SchemaHash = "1fb7e86b38d57cdae4bb9cbacc3b302f370e06f94e0e97c1c708245218c94a14";
+        public const string SchemaHash = "ceaa321d0a89a8fd9e1e042df8fab9acdd23300735a180801f7e32b368fe67d2";
 
         private readonly MonsterRow[] _rows;
         private readonly Dictionary<int, MonsterRow> _byId;

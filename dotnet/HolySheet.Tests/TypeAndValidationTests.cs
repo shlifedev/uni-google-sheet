@@ -189,8 +189,36 @@ public class EnumSheetTests
         Assert.Equal(["Id", "Name"], result.Tables.Single().Schema.Columns.Select(column => column.Field));
     }
 
+    [Fact]
+    public void Mapping_columns_on_a_text_key_make_a_class_of_text_constants()
+    {
+        BuildResult result = Sheets.Build(Sheets.Of("Prop", "Key<string>,Mapping<PropId>,string\nId,Code,Name\n,Name in code,\nwall,Wall,W\nbush,,nameless\n stone door ,Door,D\n"));
+        Assert.True(result.Success, Sheets.Errors(result));
+        EnumDefinition mapping = Assert.Single(result.Enums);
+        Assert.True(mapping.IsText);
+        Assert.Equal(["Wall=wall", "Door=stone door"], mapping.Members.Select(member => member.Name + "=" + member.Text));
+        Assert.Equal(["Id", "Name"], result.Tables.Single().Schema.Columns.Select(column => column.Field));
+
+        string code = result.Output!.CodeFiles["Enums.g.cs"];
+        Assert.Contains("    /// <summary>Name in code</summary>\n    public static class PropId\n    {\n        public const string Wall = \"wall\";\n        public const string Door = \"stone door\";\n    }\n", code);
+        Assert.DoesNotContain("enum PropId", code);
+    }
+
+    [Fact]
+    public void Text_names_are_part_of_the_schema_of_the_set_but_not_of_the_table()
+    {
+        BuildResult Build(string key) => Sheets.Build(Sheets.Of("Prop", $"Key<string>,Mapping<PropId>\nId,Code\n,\n{key},Wall\n"));
+        BuildResult wall = Build("wall"), renamed = Build("stone_wall");
+        Assert.NotEqual(wall.Output!.SchemaHash, renamed.Output!.SchemaHash);
+        Assert.Equal(wall.Tables.Single().Schema.Hash, renamed.Tables.Single().Schema.Hash);
+    }
+
     [Theory]
-    [InlineData("Key<string>,Mapping<E>\nId,Code\n,\na,A\n", "needs the table to have an integer key")]
+    [InlineData("Mapping<E>,int\nCode,Value\n,\nA,1\n", "needs the table to have a whole-number or text key")]
+    [InlineData("Key<string>,Mapping<E>\nId,Code\n,\na,E\n", "is a name the generated class 'E' already uses")]
+    [InlineData("Key<string>,Mapping<E>\nId,Code\n,\na,Equals\n", "is a name the generated class 'E' already uses")]
+    [InlineData("Key<string>,Mapping<E>,E\nId,Code,Other\n,,\na,A,A\n", "not an enum, so it cannot be the type of a column")]
+    [InlineData("Key<string>,Mapping<E>,Enum<E>[]\nId,Code,Other\n,,\na,A,A\n", "not an enum, so it cannot be the type of a column")]
     [InlineData("Key<int>,Mapping<E>\nId,Code\n,\n1,A\n2,A\n", "appears twice in this Mapping column")]
     [InlineData("Key<int>,Mapping<E>\nId,Code\n,\n1,not valid\n", "cannot be used as an enum member name")]
     public void Mapping_mistakes_are_errors(string sheet, string expected)
@@ -279,7 +307,7 @@ public class ValidationTests
     [InlineData("Key<int>,int,int\nId,Price,price\n,,\n1,1,1\n", "differ only by letter case")]
     [InlineData("Key<int>,int\nId,\n,\n1,1\n", "has no field name")]
     [InlineData("Key<int>,\nId,Price\n,\n1,1\n", "The field 'Price' has no type")]
-    [InlineData("Mapping<E>\nCode\n\nA\n", "needs the table to have an integer key")]
+    [InlineData("Mapping<E>\nCode\n\nA\n", "needs the table to have a whole-number or text key")]
     public void Schema_mistakes_are_errors(string sheet, string expected)
     {
         BuildResult result = Sheets.Build(Sheets.Of("Item", sheet), Sheets.Of("Keyless", "int\nValue\n\n1\n"));

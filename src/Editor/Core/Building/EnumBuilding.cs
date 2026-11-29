@@ -199,8 +199,10 @@ namespace HolySheet.Core.Building
             var definitions = new List<EnumDefinition>();
             int keyIndex = table.FindKeyColumn();
             ScalarKind underlying = ScalarKind.Int;
-            bool keyIsInteger = keyIndex >= 0 && TypeExpression.TryParse(table.Columns[keyIndex].TypeText, out TypeExpression? keyExpression, out _)
-                && keyExpression!.Kind == TypeExpressionKind.Named && Scalars.TryFind(keyExpression.Name, out underlying) && Scalars.IsInteger(underlying);
+            bool keyIsNamed = keyIndex >= 0 && TypeExpression.TryParse(table.Columns[keyIndex].TypeText, out TypeExpression? keyExpression, out _)
+                && keyExpression!.Kind == TypeExpressionKind.Named && Scalars.TryFind(keyExpression.Name, out underlying);
+            bool keyIsInteger = keyIsNamed && Scalars.IsInteger(underlying);
+            bool keyIsText = keyIsNamed && underlying == ScalarKind.String;
 
             for (int index = 0; index < table.Columns.Count; index++)
             {
@@ -216,10 +218,10 @@ namespace HolySheet.Core.Building
                     continue;
                 }
 
-                if (!keyIsInteger)
+                if (!keyIsInteger && !keyIsText)
                 {
-                    diagnostics.AddError(column.TypeCell, $"Mapping<{expression.Name}> needs the table to have an integer key, which gives the members their values.",
-                        "Make the first Key<...> column an integer type such as Key<int>.");
+                    diagnostics.AddError(column.TypeCell, $"Mapping<{expression.Name}> needs the table to have a whole-number or text key, which gives the names their values.",
+                        "Make the first Key<...> column Key<int> for an enum, or Key<string> for a class of text constants.");
                     continue;
                 }
 
@@ -242,6 +244,13 @@ namespace HolySheet.Core.Building
                         continue;
                     }
 
+                    if (keyIsText && (memberName == expression.Name || Identifier.IsObjectMember(memberName)))
+                    {
+                        diagnostics.AddError(cell, $"'{memberName}' is a name the generated class '{expression.Name}' already uses.", "Choose another name for this row.");
+                        valid = false;
+                        continue;
+                    }
+
                     if (!names.Add(memberName))
                     {
                         diagnostics.AddError(cell, $"'{memberName}' appears twice in this Mapping column.", "Each row needs its own name, or a blank cell for rows that need no name.");
@@ -249,7 +258,16 @@ namespace HolySheet.Core.Building
                         continue;
                     }
 
-                    if (Scalars.TryParse(underlying, row[keyIndex].Text, out object key, out _) && !row[keyIndex].IsBlank)
+                    if (row[keyIndex].IsBlank)
+                    {
+                        continue;
+                    }
+
+                    if (keyIsText)
+                    {
+                        members.Add(new EnumMember(memberName, members.Count) { Text = row[keyIndex].Trimmed });
+                    }
+                    else if (Scalars.TryParse(underlying, row[keyIndex].Text, out object key, out _))
                     {
                         members.Add(new EnumMember(memberName, Scalars.ToInt64(key)));
                     }
@@ -261,7 +279,7 @@ namespace HolySheet.Core.Building
                 }
                 else if (valid)
                 {
-                    diagnostics.AddError(column.TypeCell, $"Mapping<{expression.Name}> has no names, so the enum would be empty.", "Fill in at least one name, or remove the column.");
+                    diagnostics.AddError(column.TypeCell, $"Mapping<{expression.Name}> has no names, so the {(keyIsText ? "class" : "enum")} would be empty.", "Fill in at least one name, or remove the column.");
                 }
             }
 

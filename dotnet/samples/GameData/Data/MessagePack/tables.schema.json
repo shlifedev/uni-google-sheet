@@ -1,7 +1,7 @@
 {
   "format": 1,
   "serializer": "messagepack",
-  "schema": "0ffb73b0f9c709c7c8055277253f5c63090104dd68b18ee5d452375120087ef4",
+  "schema": "c8c85ed9ba99dc7ba6bd16238a2764b43f06f0834c0a94a10c4eb24ef2892101",
   "tables": [
     {
       "name": "Game",
@@ -282,7 +282,7 @@
       "name": "Monster",
       "kind": "table",
       "file": "Monster.bytes",
-      "schema": "1fb7e86b38d57cdae4bb9cbacc3b302f370e06f94e0e97c1c708245218c94a14",
+      "schema": "ceaa321d0a89a8fd9e1e042df8fab9acdd23300735a180801f7e32b368fe67d2",
       "source": "Game.xlsx / Monster",
       "primaryKey": "Id",
       "columns": [
@@ -341,6 +341,45 @@
           "role": "index",
           "members": 1,
           "comment": "Where it lives"
+        },
+        {
+          "name": "Loot.Item",
+          "type": "Ref<Item>",
+          "group": "Loot",
+          "references": "Item",
+          "stored": "int",
+          "members": 1,
+          "comment": "Item it always gives"
+        },
+        {
+          "name": "Loot.Count",
+          "type": "int",
+          "group": "Loot",
+          "members": 1,
+          "comment": "How many of it"
+        },
+        {
+          "name": "Loot.Bonus",
+          "type": "Ref<Item>?",
+          "group": "Loot",
+          "references": "Item",
+          "stored": "int",
+          "members": 2,
+          "comment": "Extra item, if any"
+        },
+        {
+          "name": "Loot.Rolls",
+          "type": "int[]",
+          "group": "Loot",
+          "members": 1,
+          "comment": "Dice rolled for more"
+        }
+      ],
+      "groups": [
+        {
+          "name": "Loot",
+          "type": "LootFields",
+          "members": 1
         }
       ]
     },
@@ -464,6 +503,21 @@
         {
           "name": "Epic",
           "value": 2
+        }
+      ]
+    },
+    {
+      "name": "TextId",
+      "type": "string",
+      "flags": false,
+      "members": [
+        {
+          "name": "Start",
+          "value": "ui.start"
+        },
+        {
+          "name": "Quit",
+          "value": "ui.quit"
         }
       ]
     }

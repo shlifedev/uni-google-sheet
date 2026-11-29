@@ -21,6 +21,13 @@ namespace HolySheet.Core.Schema
             "volatile", "while"
         };
 
+        private static readonly HashSet<string> ObjectMembers = new(StringComparer.Ordinal)
+        {
+            "ToString", "Equals", "GetHashCode", "GetType", "MemberwiseClone", "Finalize", "ReferenceEquals"
+        };
+
+        public static bool IsObjectMember(string name) => ObjectMembers.Contains(name);
+
         public static bool IsValid(string name)
         {
             if (string.IsNullOrEmpty(name) || Keywords.Contains(name))
@@ -290,7 +297,10 @@ namespace HolySheet.Core.Schema
         }
     }
 
-    public sealed record EnumMember(string Name, long Value, string Comment = "");
+    public sealed record EnumMember(string Name, long Value, string Comment = "")
+    {
+        public string? Text { get; init; }
+    }
 
     public sealed class EnumDefinition
     {
@@ -312,6 +322,8 @@ namespace HolySheet.Core.Schema
         public ScalarKind Underlying { get; }
 
         public bool IsFlags { get; }
+
+        public bool IsText => Underlying == ScalarKind.String;
 
         public IReadOnlyList<EnumMember> Members { get; }
 
