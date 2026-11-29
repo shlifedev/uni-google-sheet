@@ -401,8 +401,12 @@ A run takes the first of these that is set:
 
 A name is looked up in the local profiles first, then in `holysheet.json`. An unknown name stops the run and lists the
 names that exist. `build`, `check`, `watch` and `push` print `profile: <name> (local)` or `profile: <name> (config)`,
-and `--json` adds a `profile` member. The Unity window and the desktop app show the name in the toolbar. They follow
-steps 2 to 5.
+and `--json` adds a `profile` member. The Unity window and the desktop app follow steps 2 to 5.
+
+Both can also create, pick and remove profiles without a terminal. Settings has a `Profiles` section, right after
+`Sources`, where each profile keeps its own source cards and can be kept in `holysheet.json` (`Shared`) or in
+`.holysheet/local` (`Local`). A dropdown right after the page tabs picks the profile builds read and saves the choice
+to the local file; `HOLYSHEET_PROFILE` locks it.
 
 ```
 holysheet profile                                       list the profiles; * marks the active one and says why
@@ -424,8 +428,9 @@ There a profile is a complete source list, so `auth` and `snapshot` repeat:
 }
 ```
 
-Profile names use letters, digits, `-`, `_` and `.`, and each profile needs at least one source. The Settings pages
-show and save the top-level `sources` only, whichever profile is active.
+Profile names use letters, digits, `-`, `_` and `.`, and each profile needs at least one source. The `Sources`
+section of Settings always shows the top-level `sources`; each profile is edited in its own block under `Profiles`.
+A new profile there starts as a copy of `Sources`.
 
 A service account cannot copy a spreadsheet that lives in a personal Drive: Google answers "Service Accounts do not
 have storage quota". Make the copy as a person in Drive (or with another tool), share it with the service account, and

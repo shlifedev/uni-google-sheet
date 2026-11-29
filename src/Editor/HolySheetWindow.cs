@@ -38,6 +38,9 @@ namespace HolySheet.Editor
 
         private HolySheetConfig? _config;
         private string? _configError;
+        private LocalProfiles _local = new LocalProfiles();
+        private string? _localError;
+        private string _newProfileName = "";
         private string _page = "Tables";
         private string? _selectedTable;
         private string? _verifyReport;
@@ -50,7 +53,7 @@ namespace HolySheet.Editor
         private VisualElement _content = null!;
         private Image _statusIcon = null!;
         private Label _statusText = null!;
-        private Label _profileLabel = null!;
+        private ToolbarMenu _profileMenu = null!;
         private ToolbarButton _checkButton = null!;
         private ToolbarButton _buildButton = null!;
 
@@ -192,11 +195,11 @@ namespace HolySheet.Editor
                 toolbar.Add(tab);
             }
 
-            toolbar.Add(new ToolbarSpacer { flex = true });
+            _profileMenu = new ToolbarMenu();
+            _profileMenu.AddToClassList("holysheet-profile-menu");
+            toolbar.Add(_profileMenu);
 
-            _profileLabel = new Label { tooltip = T("Builds read this profile's sources.") };
-            _profileLabel.AddToClassList("holysheet-profile");
-            toolbar.Add(_profileLabel);
+            toolbar.Add(new ToolbarSpacer { flex = true });
 
             _statusIcon = new Image();
             _statusIcon.AddToClassList("holysheet-status-icon");
@@ -271,13 +274,91 @@ namespace HolySheet.Editor
                 }
             }
 
-            string? profile = _config == null ? null : HolySheetProject.ForRun(_config).ActiveProfile;
-            _profileLabel.text = profile ?? "";
-            _profileLabel.style.display = profile == null ? DisplayStyle.None : DisplayStyle.Flex;
+            RefreshProfileMenu();
             _statusText.text = text;
             _statusText.tooltip = result == null || HolySheetProject.IsRunning ? "" : HolySheetProject.Summarize(result);
             _statusIcon.image = icon.Length == 0 ? null : EditorGUIUtility.IconContent(icon).image;
             _statusIcon.style.display = icon.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+        }
+
+        private void RefreshProfileMenu()
+        {
+            ProfileListing? listing = _config == null ? null : ProfileSelection.List(_config, _local);
+            string? error = _localError ?? listing?.Error;
+            bool shown = listing != null && (listing.Entries.Count > 0 || error != null);
+            _profileMenu.style.display = shown ? DisplayStyle.Flex : DisplayStyle.None;
+            if (listing == null || !shown)
+            {
+                return;
+            }
+
+            bool fixedByEnvironment = listing.SelectedBy == ProfileSelectedBy.Environment;
+            _profileMenu.text = listing.Active ?? T("Default sources");
+            _profileMenu.tooltip = fixedByEnvironment ? T("HOLYSHEET_PROFILE picks the profile. Unset it to pick here.") : error ?? T("Pick the profile whose sources builds read.");
+            _profileMenu.EnableInClassList("holysheet-profile-menu--error", error != null);
+            _profileMenu.SetEnabled(!HolySheetProject.IsRunning);
+
+            DropdownMenuAction.Status Pickable(bool isChecked) =>
+                fixedByEnvironment ? DropdownMenuAction.Status.Disabled : isChecked ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal;
+
+            DropdownMenu menu = _profileMenu.menu;
+            menu.MenuItems().Clear();
+            menu.AppendAction(T("Default sources"), _ => UseProfile(null), _ => Pickable(listing.Active == null));
+            foreach (ProfileEntry entry in listing.Entries)
+            {
+                string name = entry.Name;
+                menu.AppendAction(name, _ => UseProfile(name), _ => Pickable(name == listing.Active));
+            }
+
+            menu.AppendSeparator();
+            menu.AppendAction(T("Manage profiles…"), _ =>
+            {
+                SessionState.SetBool("HolySheet.Window.Section.profiles", true);
+                SelectPage("Settings");
+            });
+        }
+
+        private void UseProfile(string? name)
+        {
+            if (_config == null || HolySheetProject.IsRunning || !LocalWritable(null))
+            {
+                return;
+            }
+
+            var diagnostics = new DiagnosticBag();
+            if (!ProfileEdits.Use(_config, _local, name, diagnostics))
+            {
+                Debug.LogError("[HolySheet] " + DescribeError(diagnostics));
+                return;
+            }
+
+            SaveLocal();
+            Reload();
+        }
+
+        private bool LocalWritable(Label? error)
+        {
+            if (_localError == null)
+            {
+                return true;
+            }
+
+            if (error != null)
+            {
+                error.text = _localError;
+            }
+            else
+            {
+                Debug.LogError("[HolySheet] " + _localError);
+            }
+
+            return false;
+        }
+
+        private static string DescribeError(DiagnosticBag diagnostics)
+        {
+            Diagnostic error = diagnostics.Items[0];
+            return error.Hint.Length > 0 ? error.Message + " " + error.Hint : error.Message;
         }
 
         private void RefreshBanner()
@@ -328,6 +409,8 @@ namespace HolySheet.Editor
         {
             _config = null;
             _configError = null;
+            _local = new LocalProfiles();
+            _localError = null;
             if (!HolySheetProject.HasConfig)
             {
                 return;
@@ -340,6 +423,16 @@ namespace HolySheet.Editor
             catch (Exception exception) when (exception is IOException || exception is JsonFormatException)
             {
                 _configError = exception.Message;
+                return;
+            }
+
+            try
+            {
+                _local = LocalProfiles.Load(_config.BaseDirectory);
+            }
+            catch (Exception exception) when (exception is IOException || exception is JsonFormatException)
+            {
+                _localError = exception.Message;
             }
         }
 
@@ -359,7 +452,31 @@ namespace HolySheet.Editor
                 Debug.LogError("[HolySheet] holysheet.json could not be saved: " + exception.Message);
             }
 
+            SaveLocal();
             RefreshBanner();
+        }
+
+        private void SaveLocal()
+        {
+            if (_config == null || _localError != null)
+            {
+                return;
+            }
+
+            bool holdsAnything = _local.Selected != null || _local.Profiles.Count > 0;
+            if (!holdsAnything && !File.Exists(Path.Combine(_config.BaseDirectory, LocalProfiles.RelativePath)))
+            {
+                return;
+            }
+
+            try
+            {
+                _local.Save(_config.BaseDirectory);
+            }
+            catch (IOException exception)
+            {
+                Debug.LogError("[HolySheet] " + LocalProfiles.RelativePath + " could not be saved: " + exception.Message);
+            }
         }
 
         private void Run(bool commit)
@@ -2513,24 +2630,10 @@ namespace HolySheet.Editor
             scroll.Add(form);
 
             Foldout sources = Section(T("Sources"), "sources", "Folder Icon", open: true);
-            for (int index = 0; index < config.Sources.Count; index++)
-            {
-                sources.Add(BuildSource(config.Sources[index], index));
-            }
-
-            var add = new Button { text = T("Add source"), iconImage = Background.FromTexture2D(Icon("Toolbar Plus")) };
-            add.AddToClassList("holysheet-add");
-            add.clicked += () =>
-            {
-                var menu = new GenericMenu();
-                menu.AddItem(new GUIContent(T("Excel workbook")), false, () => AddSource(new SourceConfig { Type = SourceType.Xlsx, Path = "Sheets" }));
-                menu.AddItem(new GUIContent(T("CSV folder")), false, () => AddSource(new SourceConfig { Type = SourceType.Csv, Path = "Sheets/Csv" }));
-                menu.AddItem(new GUIContent("Google Sheets"), false, () => AddSource(new SourceConfig { Type = SourceType.Google, SpreadsheetId = "" }));
-                menu.AddItem(new GUIContent(T("Google Drive folder")), false, () => AddSource(new SourceConfig { Type = SourceType.GoogleFolder, FolderId = "", Auth = { Type = GoogleAuthType.ApiKey } }));
-                menu.DropDown(add.worldBound);
-            };
-            sources.Add(add);
+            AddSourceList(sources, config.Sources, warnEmpty: false);
             form.Add(sources);
+
+            form.Add(BuildProfiles());
 
             Foldout output = Section(T("Output"), "output", "Import", open: true);
             output.Add(Subheading(T("Folders")));
@@ -2585,8 +2688,163 @@ namespace HolySheet.Editor
             return scroll;
         }
 
-        private VisualElement BuildSource(SourceConfig source, int index)
+        private void AddSourceList(VisualElement parent, List<SourceConfig> sources, bool warnEmpty)
         {
+            for (int index = 0; index < sources.Count; index++)
+            {
+                parent.Add(BuildSource(sources, index));
+            }
+
+            if (warnEmpty && sources.Count == 0)
+            {
+                parent.Add(new HelpBox(T("This profile has no source. A build that reads it fails."), HelpBoxMessageType.Warning));
+            }
+
+            var add = new Button { text = T("Add source"), iconImage = Background.FromTexture2D(Icon("Toolbar Plus")) };
+            add.AddToClassList("holysheet-add");
+            add.clicked += () =>
+            {
+                var menu = new GenericMenu();
+                menu.AddItem(new GUIContent(T("Excel workbook")), false, () => AddSource(sources, new SourceConfig { Type = SourceType.Xlsx, Path = "Sheets" }));
+                menu.AddItem(new GUIContent(T("CSV folder")), false, () => AddSource(sources, new SourceConfig { Type = SourceType.Csv, Path = "Sheets/Csv" }));
+                menu.AddItem(new GUIContent("Google Sheets"), false, () => AddSource(sources, new SourceConfig { Type = SourceType.Google, SpreadsheetId = "" }));
+                menu.AddItem(new GUIContent(T("Google Drive folder")), false, () => AddSource(sources, new SourceConfig { Type = SourceType.GoogleFolder, FolderId = "", Auth = { Type = GoogleAuthType.ApiKey } }));
+                menu.DropDown(add.worldBound);
+            };
+            parent.Add(add);
+        }
+
+        private Foldout BuildProfiles()
+        {
+            ProfileListing listing = ProfileSelection.List(_config!, _local);
+            Foldout profiles = Section(T("Profiles"), "profiles", "Preset.Context", open: listing.Entries.Count > 0);
+            VisualElement? toggle = profiles.Q(className: Foldout.toggleUssClassName);
+            if (toggle != null)
+            {
+                toggle.tooltip = T("A profile is another list of sources. Builds read the one picked in the toolbar.");
+            }
+
+            if (listing.Entries.Count == 0)
+            {
+                var empty = new Label(T("A profile is another list of sources. Builds read the one picked in the toolbar."));
+                empty.AddToClassList("holysheet-empty");
+                profiles.Add(empty);
+            }
+
+            foreach (ProfileEntry entry in listing.Entries)
+            {
+                profiles.Add(BuildProfile(entry, entry.Name == listing.Active));
+            }
+
+            profiles.Add(BuildAddProfile());
+            return profiles;
+        }
+
+        private VisualElement BuildProfile(ProfileEntry entry, bool active)
+        {
+            var block = new VisualElement();
+            block.AddToClassList("holysheet-profile");
+            var head = new VisualElement();
+            head.AddToClassList("holysheet-profile__head");
+            var name = new Label(entry.Name);
+            name.AddToClassList("holysheet-profile__name");
+            head.Add(name);
+            head.Add(Badge(entry.IsLocal ? T("Local") : T("Shared"),
+                entry.IsLocal ? T("Kept in .holysheet/local, which git ignores. Only this checkout has it.") : T("Kept in holysheet.json. Everyone who gets the project has it."), accent: false));
+            if (active)
+            {
+                head.Add(Badge(T("Active"), "", accent: true));
+            }
+
+            head.Add(new VisualElement { style = { flexGrow = 1 } });
+            head.Add(IconButton("Toolbar Minus", T("Remove this profile"), () => RemoveProfile(entry.Name)));
+            block.Add(head);
+
+            var body = new VisualElement();
+            body.AddToClassList("holysheet-profile__body");
+            AddSourceList(body, entry.Profile.Sources, warnEmpty: true);
+            block.Add(body);
+            return block;
+        }
+
+        private static Label Badge(string text, string tooltip, bool accent)
+        {
+            var badge = new Label(text) { tooltip = tooltip };
+            badge.AddToClassList("holysheet-badge");
+            badge.EnableInClassList("holysheet-badge--accent", accent);
+            return badge;
+        }
+
+        private VisualElement BuildAddProfile()
+        {
+            var group = new VisualElement();
+            var row = new VisualElement();
+            row.AddToClassList("holysheet-profile-add");
+            var error = new Label();
+            error.AddToClassList("holysheet-error");
+            var name = new TextField(T("Profile name")) { value = _newProfileName };
+            name.AddToClassList(TextField.alignedFieldUssClassName);
+            name.RegisterValueChangedCallback(change =>
+            {
+                _newProfileName = change.newValue;
+                error.text = "";
+            });
+            row.Add(name);
+            var add = new Button { text = T("Add profile"), iconImage = Background.FromTexture2D(Icon("Toolbar Plus")), tooltip = T("A new profile starts as a copy of Sources.") };
+            add.AddToClassList("holysheet-add");
+            add.clicked += () =>
+            {
+                var menu = new GenericMenu();
+                menu.AddItem(new GUIContent(T("Shared (holysheet.json)")), false, () => AddProfile(false, error));
+                menu.AddItem(new GUIContent(T("Local (not in git)")), false, () => AddProfile(true, error));
+                menu.DropDown(add.worldBound);
+            };
+            row.Add(add);
+            group.Add(row);
+            group.Add(error);
+            return group;
+        }
+
+        private void AddProfile(bool isLocal, Label error)
+        {
+            if (isLocal && !LocalWritable(error))
+            {
+                return;
+            }
+
+            var diagnostics = new DiagnosticBag();
+            if (!ProfileEdits.Add(_config!, _local, _newProfileName.Trim(), isLocal, _config!.Sources, diagnostics))
+            {
+                error.text = DescribeError(diagnostics);
+                return;
+            }
+
+            _newProfileName = "";
+            Save();
+            ShowPage();
+        }
+
+        private void RemoveProfile(string name)
+        {
+            if (!EditorUtility.DisplayDialog("HolySheet", F("Remove the profile '{0}'? Its sources are removed with it.", name), T("Remove"), T("Cancel")) || !LocalWritable(null))
+            {
+                return;
+            }
+
+            var diagnostics = new DiagnosticBag();
+            if (!ProfileEdits.Remove(_config!, _local, name, diagnostics))
+            {
+                Debug.LogError("[HolySheet] " + DescribeError(diagnostics));
+                return;
+            }
+
+            Save();
+            ShowPage();
+        }
+
+        private VisualElement BuildSource(List<SourceConfig> sources, int index)
+        {
+            SourceConfig source = sources[index];
             var card = new VisualElement();
             card.AddToClassList("holysheet-card");
             var head = new VisualElement();
@@ -2622,7 +2880,7 @@ namespace HolySheet.Editor
             head.Add(summary);
             head.Add(IconButton("Toolbar Minus", T("Remove this source"), () =>
             {
-                _config!.Sources.RemoveAt(index);
+                sources.RemoveAt(index);
                 Save();
                 ShowPage();
             }));
@@ -2748,9 +3006,9 @@ namespace HolySheet.Editor
             }
         }
 
-        private void AddSource(SourceConfig source)
+        private void AddSource(List<SourceConfig> sources, SourceConfig source)
         {
-            _config!.Sources.Add(source);
+            sources.Add(source);
             Save();
             ShowPage();
         }

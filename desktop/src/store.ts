@@ -36,6 +36,7 @@ interface AppState {
   closeProject: () => Promise<void>;
   reload: () => Promise<void>;
   saveConfig: (config: HolySheetConfig) => Promise<ProjectState | null>;
+  useProfile: (name: string | null) => Promise<void>;
   applyState: (state: ProjectState) => void;
   startRun: (commit: boolean, only?: string[], options?: { offline?: boolean; refreshGoogle?: boolean; copy?: { workbook: string; sheet: string; useLocal: boolean } }) => Promise<void>;
   handleEvent: (event: HostEvent) => void;
@@ -153,6 +154,17 @@ export const useApp = create<AppState>((set, get) => {
         get().notify(message(error));
         return null;
       }
+    },
+
+    useProfile: async (name) => {
+      if (get().running) return;
+      try {
+        set({ project: await rpc.useProfile(name) });
+      } catch (error) {
+        get().notify(message(error));
+        return;
+      }
+      await get().reload();
     },
 
     applyState: (state) => set({ project: state }),

@@ -649,15 +649,13 @@ internal static class Commands
             return Program.ExitUsage;
         }
 
-        if (name != null && !ProfileSelection.Names(config, local).Contains(name))
+        var diagnostics = new DiagnosticBag();
+        if (!ProfileEdits.Use(config, local, name, diagnostics))
         {
-            var diagnostics = new DiagnosticBag();
-            ProfileSelection.Choose(config, local, name, null, diagnostics);
             console.Error(diagnostics.Items[0].Message);
             return Program.ExitError;
         }
 
-        local.Selected = name ?? "";
         local.Save(config.BaseDirectory);
         console.Document(JsonValue.Object().Set("success", true).Set("profile", name));
         console.Info(name == null ? "builds read the top-level sources" : $"builds read the profile '{name}'");
@@ -672,18 +670,6 @@ internal static class Commands
         {
             Console.Error.WriteLine("error: profile add needs a name and one of --folder or --spreadsheet: holysheet profile add <name> --folder <id or url>");
             return Program.ExitUsage;
-        }
-
-        if (!ProfileSelection.IsValidName(name))
-        {
-            console.Error($"The profile name '{name}' is not valid. {ProfileSelection.NameRule}");
-            return Program.ExitError;
-        }
-
-        if (local.Profiles.ContainsKey(name) || config.Profiles.ContainsKey(name))
-        {
-            console.Error($"The profile '{name}' already exists. Remove it first, or pick another name.");
-            return Program.ExitError;
         }
 
         var diagnostics = new DiagnosticBag();
@@ -716,9 +702,13 @@ internal static class Commands
             matching[0].SpreadsheetId = id;
         }
 
-        var profile = new ProfileConfig();
-        profile.Sources.AddRange(sources);
-        local.Profiles[name] = profile;
+        var edit = new DiagnosticBag();
+        if (!ProfileEdits.Add(config, local, name, true, sources, edit))
+        {
+            console.Error(edit.Items[0].Message);
+            return Program.ExitError;
+        }
+
         local.Save(config.BaseDirectory);
         console.Document(JsonValue.Object().Set("success", true).Set("profile", name).Set("id", id));
         console.Info($"added the local profile '{name}' ({kind} {id}). Run 'holysheet profile use {name}' to build from it.");
@@ -733,7 +723,7 @@ internal static class Commands
             return Program.ExitUsage;
         }
 
-        if (!local.Profiles.Remove(name))
+        if (!local.Profiles.ContainsKey(name))
         {
             console.Error(config.Profiles.ContainsKey(name)
                 ? $"The profile '{name}' is defined in holysheet.json, not locally. Edit that file to remove it."
@@ -741,11 +731,8 @@ internal static class Commands
             return Program.ExitError;
         }
 
-        if (local.Selected == name)
-        {
-            local.Selected = null;
-        }
-
+        var edit = new DiagnosticBag();
+        ProfileEdits.Remove(config, local, name, edit);
         local.Save(config.BaseDirectory);
         console.Document(JsonValue.Object().Set("success", true).Set("profile", name));
         console.Info($"removed the local profile '{name}'");

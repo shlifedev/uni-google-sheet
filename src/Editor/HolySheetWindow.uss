@@ -10,6 +10,10 @@
     --holysheet-dim: #8f8f8f;
     --holysheet-copy-text: #a6a6a6;
     --holysheet-grid-line: rgba(0, 0, 0, 0.3);
+    --holysheet-badge: #4a4a4a;
+    --holysheet-accent: #4d8fe0;
+    --holysheet-accent-soft: #2e4a6b;
+    --holysheet-error: #f0676a;
 }
 
 .holysheet--light {
@@ -20,6 +24,10 @@
     --holysheet-dim: #5f5f5f;
     --holysheet-copy-text: #5b6068;
     --holysheet-grid-line: rgba(0, 0, 0, 0.14);
+    --holysheet-badge: #e5e6e8;
+    --holysheet-accent: #2f6fde;
+    --holysheet-accent-soft: #e1ebfb;
+    --holysheet-error: #d1373b;
 }
 
 .holysheet-icon {
@@ -64,15 +72,13 @@
     margin-right: 8px;
 }
 
-.holysheet-profile {
-    -unity-text-align: middle-left;
-    margin-right: 8px;
-    padding: 0 5px;
-    border-width: 1px;
-    border-radius: 3px;
-    border-color: rgba(128, 128, 128, 0.5);
-    opacity: 0.8;
+.holysheet-profile-menu {
+    max-width: 180px;
+    margin-right: 4px;
 }
+
+.holysheet--dark .holysheet-profile-menu--error > .unity-text-element { color: #f0676a; }
+.holysheet--light .holysheet-profile-menu--error > .unity-text-element { color: #d1373b; }
 
 .holysheet-build {
     -unity-font-style: bold;
@@ -480,6 +486,77 @@
     width: 14px;
     height: 14px;
     margin-right: 3px;
+}
+
+.holysheet-profile {
+    margin: 0 0 8px 0;
+}
+
+.holysheet-profile__head {
+    flex-direction: row;
+    align-items: center;
+    min-height: 22px;
+    margin-bottom: 4px;
+    padding: 0 0 0 3px;
+    border-bottom-width: 1px;
+    border-color: var(--holysheet-line);
+}
+
+.holysheet-profile__name {
+    -unity-font-style: bold;
+    margin: 0 6px 0 0;
+    padding: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.holysheet-profile__body {
+    margin-left: 4px;
+    padding-left: 8px;
+    border-left-width: 2px;
+    border-color: var(--holysheet-line);
+}
+
+.holysheet-badge {
+    height: 16px;
+    margin: 0 4px 0 0;
+    padding: 0 6px;
+    border-radius: 3px;
+    font-size: 10px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    background-color: var(--holysheet-badge);
+    color: var(--holysheet-copy-text);
+}
+
+.holysheet-badge--accent {
+    background-color: var(--holysheet-accent-soft);
+    color: var(--holysheet-accent);
+}
+
+.holysheet-profile-add {
+    flex-direction: row;
+    align-items: center;
+}
+
+.holysheet-profile-add > .unity-base-field {
+    flex-grow: 1;
+    flex-shrink: 1;
+    margin-right: 6px;
+}
+
+.holysheet-empty {
+    margin: 0 3px 6px 3px;
+    color: var(--holysheet-dim);
+    white-space: normal;
+}
+
+.holysheet-error {
+    margin: 2px 3px 0 3px;
+    font-size: 11px;
+    white-space: normal;
+    color: var(--holysheet-error);
 }
 
 .holysheet-path {

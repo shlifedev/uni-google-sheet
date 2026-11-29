@@ -6,7 +6,7 @@ import { F, T, systemLanguage, type Language } from "../i18n";
 import { openTarget, reveal } from "../lib/actions";
 import type { Theme } from "../lib/settings";
 import { csvBackends, edit, extractGoogleId, formatTabs, headerLayouts, optional, parseTabs } from "../lib/config";
-import type { AuthType, SourceConfig, SourceState, HolySheetConfig, VerifyReport } from "../types";
+import type { AuthType, SourceConfig, SourceState, HolySheetConfig, ProfileItem, ProjectState, VerifyReport } from "../types";
 import { NodeIcon, Chevron, CloseIcon, PlusIcon } from "./Icons";
 import { showMenuBelow } from "./Menu";
 
@@ -23,13 +23,18 @@ function Row({ label, help, children }: { label: string; help?: string; children
 
 const openSections = new Map<string, boolean>();
 
-function Section({ id, title, state, open: initially, children }: { id: string; title: string; state?: string; open: boolean; children: React.ReactNode }) {
+export function showSettingsSection(id: string) {
+  openSections.set(id, true);
+}
+
+function Section({ id, title, help, state, open: initially, children }: { id: string; title: string; help?: string; state?: string; open: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(openSections.get(id) ?? initially);
   return (
     <div className="fold">
       <button
         className="fold-head"
         aria-expanded={open}
+        title={help}
         onClick={() => {
           openSections.set(id, !open);
           setOpen(!open);
@@ -148,14 +153,6 @@ export function SettingsPage() {
   if (!layouts.includes(header)) layouts.push(header);
   const serializers = info?.serializers ?? ["memorypack", "messagepack"];
 
-  const addSource = (element: HTMLElement) =>
-    showMenuBelow(element, [
-      { label: T("Excel workbook"), action: () => save((next) => next.sources.push({ type: "xlsx", path: "Sheets" })) },
-      { label: T("CSV folder"), action: () => save((next) => next.sources.push({ type: "csv", path: "Sheets/Csv" })) },
-      { label: "Google Sheets", action: () => save((next) => next.sources.push({ type: "google", spreadsheetId: "", auth: { type: "public" } })) },
-      { label: T("Google Drive folder"), action: () => save((next) => next.sources.push({ type: "googleFolder", folderId: "", auth: { type: "apiKey" } })) },
-    ]);
-
   const createKeyPair = async () => {
     try {
       const state = await rpc.createKeyPair();
@@ -201,19 +198,10 @@ export function SettingsPage() {
         )}
 
         <Section id="sources" title={T("Sources")} open={true}>
-          {config.sources.map((source, index) => (
-            <SourceCard
-              key={index}
-              source={source}
-              state={project.sources[index]}
-              onChange={(change) => save((next) => change(next.sources[index]))}
-              onRemove={() => save((next) => next.sources.splice(index, 1))}
-            />
-          ))}
-          <button className="button" onClick={(event) => addSource(event.currentTarget)}>
-            <PlusIcon /> {T("Add source")}
-          </button>
+          <SourceEditor sources={config.sources} states={project.sources} onEdit={(change) => save((next) => change(next.sources))} />
         </Section>
+
+        <ProfilesSection />
 
         <Section id="output" title={T("Output")} open={true}>
           <div className="panel">
@@ -380,6 +368,136 @@ export function SettingsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function addSourceMenu(element: HTMLElement, add: (source: SourceConfig) => void) {
+  showMenuBelow(element, [
+    { label: T("Excel workbook"), action: () => add({ type: "xlsx", path: "Sheets" }) },
+    { label: T("CSV folder"), action: () => add({ type: "csv", path: "Sheets/Csv" }) },
+    { label: "Google Sheets", action: () => add({ type: "google", spreadsheetId: "", auth: { type: "public" } }) },
+    { label: T("Google Drive folder"), action: () => add({ type: "googleFolder", folderId: "", auth: { type: "apiKey" } }) },
+  ]);
+}
+
+function SourceEditor({
+  sources,
+  states,
+  onEdit,
+  warnEmpty,
+}: {
+  sources: SourceConfig[];
+  states: SourceState[];
+  onEdit: (change: (list: SourceConfig[]) => void) => void;
+  warnEmpty?: boolean;
+}) {
+  return (
+    <>
+      {sources.map((source, index) => (
+        <SourceCard
+          key={index}
+          source={source}
+          state={states[index]}
+          onChange={(change) => onEdit((list) => change(list[index]))}
+          onRemove={() => onEdit((list) => void list.splice(index, 1))}
+        />
+      ))}
+      {warnEmpty && sources.length === 0 && <div className="warning-text profile-warning">{T("This profile has no source. A build that reads it fails.")}</div>}
+      <button className="button" onClick={(event) => addSourceMenu(event.currentTarget, (source) => onEdit((list) => void list.push(source)))}>
+        <PlusIcon /> {T("Add source")}
+      </button>
+    </>
+  );
+}
+
+function ProfilesSection() {
+  const { project, applyState, notify } = useApp();
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const profiles = project?.profiles;
+  if (!profiles) return null;
+
+  const run = async (call: () => Promise<ProjectState>, onError: (text: string) => void) => {
+    try {
+      applyState(await call());
+      return true;
+    } catch (failure) {
+      onError(failure instanceof Error ? failure.message : String(failure));
+      return false;
+    }
+  };
+
+  const add = async (local: boolean) => {
+    if (await run(() => rpc.addProfile(name.trim(), local), setError)) {
+      setName("");
+      setError(null);
+    }
+  };
+
+  const remove = async (item: ProfileItem) => {
+    const confirmed = await ask(F("Remove the profile '{0}'? Its sources are removed with it.", item.name), {
+      title: "HolySheet",
+      okLabel: T("Remove"),
+      cancelLabel: T("Cancel"),
+    });
+    if (confirmed) await run(() => rpc.removeProfile(item.name), notify);
+  };
+
+  const addMenu = (element: HTMLElement) =>
+    showMenuBelow(element, [
+      { label: T("Shared (holysheet.json)"), action: () => void add(false) },
+      { label: T("Local (not in git)"), action: () => void add(true) },
+    ]);
+
+  return (
+    <Section id="profiles" title={T("Profiles")} help={T("A profile is another list of sources. Builds read the one picked in the toolbar.")} open={profiles.items.length > 0}>
+      {profiles.items.length === 0 && <div className="faint profile-empty">{T("A profile is another list of sources. Builds read the one picked in the toolbar.")}</div>}
+      {profiles.items.map((item) => (
+        <div className="profile-block" key={item.name}>
+          <div className="profile-head">
+            <span className="name ellipsis">{item.name}</span>
+            <span
+              className="badge"
+              title={item.local ? T("Kept in .holysheet/local, which git ignores. Only this checkout has it.") : T("Kept in holysheet.json. Everyone who gets the project has it.")}
+            >
+              {item.local ? T("Local") : T("Shared")}
+            </span>
+            {item.name === profiles.active && <span className="badge accent">{T("Active")}</span>}
+            <span className="fill" />
+            <button className="icon-button" title={T("Remove this profile")} onClick={() => void remove(item)}>
+              <CloseIcon />
+            </button>
+          </div>
+          <div className="profile-body">
+            <SourceEditor
+              sources={item.sources}
+              states={item.states}
+              warnEmpty
+              onEdit={(change) => {
+                const list = structuredClone(item.sources);
+                change(list);
+                void run(() => rpc.saveProfile(item.name, list), notify);
+              }}
+            />
+          </div>
+        </div>
+      ))}
+      <Row label={T("Profile name")}>
+        <input
+          className={`field ${error ? "invalid" : ""}`}
+          value={name}
+          spellCheck={false}
+          onChange={(event) => {
+            setName(event.target.value);
+            setError(null);
+          }}
+        />
+        <button className="button" title={T("A new profile starts as a copy of Sources.")} onClick={(event) => addMenu(event.currentTarget)}>
+          <PlusIcon /> {T("Add profile")}
+        </button>
+      </Row>
+      {error && <div className="error-text selectable profile-error">{error}</div>}
+    </Section>
   );
 }
 

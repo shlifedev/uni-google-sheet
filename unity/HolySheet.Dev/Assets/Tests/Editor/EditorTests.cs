@@ -644,7 +644,7 @@ namespace HolySheet.Dev.Tests
                 Assert.AreEqual("No problems.", root.Q(className: "holysheet-problems").Q<Label>(className: "holysheet-empty").text);
 
                 window.SelectPage("Settings");
-                Assert.AreEqual(5, root.Query<Foldout>(className: "holysheet-section").ToList().Count);
+                Assert.AreEqual(6, root.Query<Foldout>(className: "holysheet-section").ToList().Count);
                 Assert.AreEqual(HolySheetProject.LoadConfig().Sources.Count, root.Query(className: "holysheet-card").ToList().Count);
                 Assert.IsNotNull(root.Query<DropdownField>().ToList().FirstOrDefault(field => field.label == "Language"));
 

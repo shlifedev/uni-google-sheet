@@ -53,11 +53,8 @@ namespace HolySheet.Core.Config
             return result;
         }
 
-        public void Save(string baseDirectory)
+        public string ToJson()
         {
-            string path = PathIn(baseDirectory);
-            EnsureDirectory(baseDirectory);
-
             JsonObject root = JsonValue.Object();
             if (Selected != null)
             {
@@ -71,7 +68,14 @@ namespace HolySheet.Core.Config
             }
 
             root.Set("profiles", profiles);
-            File.WriteAllText(path, root.ToValue().ToJson());
+            return root.ToValue().ToJson();
+        }
+
+        public void Save(string baseDirectory)
+        {
+            string path = PathIn(baseDirectory);
+            EnsureDirectory(baseDirectory);
+            File.WriteAllText(path, ToJson());
         }
 
         public static string EnsureDirectory(string baseDirectory)
@@ -122,6 +126,41 @@ namespace HolySheet.Core.Config
         public IReadOnlyList<SourceConfig> Sources { get; }
     }
 
+    public sealed class ProfileEntry
+    {
+        public ProfileEntry(string name, bool isLocal, ProfileConfig profile)
+        {
+            Name = name;
+            IsLocal = isLocal;
+            Profile = profile;
+        }
+
+        public string Name { get; }
+
+        public bool IsLocal { get; }
+
+        public ProfileConfig Profile { get; }
+    }
+
+    public sealed class ProfileListing
+    {
+        public ProfileListing(string? active, ProfileSelectedBy selectedBy, string? error, IReadOnlyList<ProfileEntry> entries)
+        {
+            Active = active;
+            SelectedBy = selectedBy;
+            Error = error;
+            Entries = entries;
+        }
+
+        public string? Active { get; }
+
+        public ProfileSelectedBy SelectedBy { get; }
+
+        public string? Error { get; }
+
+        public IReadOnlyList<ProfileEntry> Entries { get; }
+    }
+
     public static class ProfileSelection
     {
         public const string EnvironmentVariable = "HOLYSHEET_PROFILE";
@@ -161,7 +200,30 @@ namespace HolySheet.Core.Config
         public static IReadOnlyList<string> Names(HolySheetConfig config, LocalProfiles local) =>
             local.Profiles.Keys.Concat(config.Profiles.Keys).Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToList();
 
-        private static string Describe(HolySheetConfig config, LocalProfiles local)
+        public static ProfileListing List(HolySheetConfig config, LocalProfiles local) =>
+            List(config, local, System.Environment.GetEnvironmentVariable(EnvironmentVariable));
+
+        public static ProfileListing List(HolySheetConfig config, LocalProfiles local, string? environment)
+        {
+            var diagnostics = new DiagnosticBag();
+            ProfileChoice choice = Choose(config, local, null, environment, diagnostics);
+            string? error = diagnostics.Items.Count > 0 ? diagnostics.Items[0].Message : null;
+            var entries = new List<ProfileEntry>();
+            foreach (string name in Names(config, local))
+            {
+                bool isLocal = local.Profiles.TryGetValue(name, out ProfileConfig? profile);
+                if (!isLocal)
+                {
+                    profile = config.Profiles[name];
+                }
+
+                entries.Add(new ProfileEntry(name, isLocal, profile!));
+            }
+
+            return new ProfileListing(choice.Name, choice.SelectedBy, error, entries);
+        }
+
+        internal static string Describe(HolySheetConfig config, LocalProfiles local)
         {
             IReadOnlyList<string> names = Names(config, local);
             return names.Count == 0 ? "No profile is defined." : "Available profiles: " + string.Join(", ", names) + ".";
@@ -190,6 +252,91 @@ namespace HolySheet.Core.Config
             }
 
             return (null, ProfileSelectedBy.None);
+        }
+    }
+
+    public static class ProfileEdits
+    {
+        public static bool Use(HolySheetConfig config, LocalProfiles local, string? name, DiagnosticBag diagnostics)
+        {
+            if (name == null)
+            {
+                local.Selected = "";
+                return true;
+            }
+
+            if (!ProfileSelection.Names(config, local).Contains(name))
+            {
+                diagnostics.AddError("config", $"The profile '{name}' does not exist. {ProfileSelection.Describe(config, local)}", "Pick one of the listed profiles.");
+                return false;
+            }
+
+            local.Selected = name;
+            return true;
+        }
+
+        public static bool Add(HolySheetConfig config, LocalProfiles local, string name, bool isLocal, IEnumerable<SourceConfig> sources, DiagnosticBag diagnostics)
+        {
+            if (!ProfileSelection.IsValidName(name))
+            {
+                diagnostics.AddError("config", $"The profile name '{name}' is not valid. {ProfileSelection.NameRule}", "Pick another name.");
+                return false;
+            }
+
+            if (local.Profiles.ContainsKey(name) || config.Profiles.ContainsKey(name))
+            {
+                diagnostics.AddError("config", $"The profile '{name}' already exists. Remove it first, or pick another name.", "Pick another name.");
+                return false;
+            }
+
+            var profile = new ProfileConfig();
+            profile.Sources.AddRange(sources.Select(source => source.Clone()));
+            if (isLocal)
+            {
+                local.Profiles[name] = profile;
+            }
+            else
+            {
+                config.Profiles[name] = profile;
+            }
+
+            return true;
+        }
+
+        public static bool SetSources(HolySheetConfig config, LocalProfiles local, string name, IEnumerable<SourceConfig> sources, DiagnosticBag diagnostics)
+        {
+            if (!local.Profiles.TryGetValue(name, out ProfileConfig? profile) && !config.Profiles.TryGetValue(name, out profile))
+            {
+                diagnostics.AddError("config", $"The profile '{name}' does not exist. {ProfileSelection.Describe(config, local)}", "Pick one of the listed profiles.");
+                return false;
+            }
+
+            List<SourceConfig> copies = sources.Select(source => source.Clone()).ToList();
+            profile!.Sources.Clear();
+            profile.Sources.AddRange(copies);
+            return true;
+        }
+
+        public static bool Remove(HolySheetConfig config, LocalProfiles local, string name, DiagnosticBag diagnostics)
+        {
+            bool wasLocal = local.Profiles.Remove(name);
+            if (!wasLocal && !config.Profiles.Remove(name))
+            {
+                diagnostics.AddError("config", $"The profile '{name}' does not exist. {ProfileSelection.Describe(config, local)}", "Pick one of the listed profiles.");
+                return false;
+            }
+
+            if (local.Selected == name)
+            {
+                local.Selected = null;
+            }
+
+            if (!wasLocal && config.DefaultProfile == name)
+            {
+                config.DefaultProfile = null;
+            }
+
+            return true;
         }
     }
 }

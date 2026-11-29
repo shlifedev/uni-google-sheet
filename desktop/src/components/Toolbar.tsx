@@ -3,7 +3,8 @@ import { useSelectionBuild } from "../selection";
 import { Count, F, T } from "../i18n";
 import { shortcut } from "../lib/actions";
 import { showMenuBelow } from "./Menu";
-import { MenuIcon } from "./Icons";
+import { Chevron, MenuIcon } from "./Icons";
+import { showSettingsSection } from "./SettingsPage";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { RunResult } from "../types";
 
@@ -22,7 +23,7 @@ export function statusText(run: RunResult | null, running: boolean): { text: str
 }
 
 export function Toolbar() {
-  const { project, running, run, page, preferences, setPage, startRun, setProblemsOpen, closeProject, openProject, reload } =
+  const { project, running, run, page, preferences, setPage, startRun, setProblemsOpen, closeProject, openProject, reload, useProfile } =
     useApp();
   const selection = useSelectionBuild();
   const hasConfig = !!project?.config;
@@ -59,6 +60,29 @@ export function Toolbar() {
       { label: T("Close project"), action: () => void closeProject() },
     ]);
 
+  const profiles = project?.profiles;
+  const fixed = profiles?.selectedBy === "environment";
+  const profileMenu = (element: HTMLElement) => {
+    if (!profiles) return;
+    showMenuBelow(element, [
+      { label: T("Default sources"), checked: profiles.active === null, disabled: fixed, action: () => void useProfile(null) },
+      ...profiles.items.map((item) => ({
+        label: item.name,
+        checked: item.name === profiles.active,
+        disabled: fixed,
+        action: () => void useProfile(item.name),
+      })),
+      { separator: true },
+      {
+        label: T("Manage profiles…"),
+        action: () => {
+          showSettingsSection("profiles");
+          setPage("settings");
+        },
+      },
+    ]);
+  };
+
   return (
     <div className="toolbar">
       <div className="project" title={project?.configPath ?? ""}>
@@ -77,10 +101,18 @@ export function Toolbar() {
           {T("Settings")}
         </button>
       </div>
-      {project?.profile ? (
-        <span className="profile ellipsis" title={T("Builds read this profile's sources.")}>
-          {project.profile}
-        </span>
+      {profiles && (profiles.items.length > 0 || profiles.error) ? (
+        <button
+          className={`button profile-menu ${profiles.error ? "bad" : ""}`}
+          title={fixed ? T("HOLYSHEET_PROFILE picks the profile. Unset it to pick here.") : (profiles.error ?? T("Pick the profile whose sources builds read."))}
+          disabled={running}
+          onClick={(event) => profileMenu(event.currentTarget)}
+        >
+          <span className="ellipsis">{profiles.active ?? T("Default sources")}</span>
+          <span className="caret">
+            <Chevron />
+          </span>
+        </button>
       ) : null}
       <button
         className={`status ${status.tone}`}

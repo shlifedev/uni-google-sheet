@@ -42,6 +42,159 @@ public sealed class DesktopHostTests : IDisposable
         Assert.Equal("checked", result["status"]!.GetValue<string>());
     }
 
+    private string LocalProfilesPath => _temp.Combine(".holysheet", "local", "profiles.json");
+
+    private static JsonObject Profiles(JsonObject state) => state["profiles"]!.AsObject();
+
+    private static JsonObject Item(JsonObject state, string name) =>
+        Profiles(state)["items"]!.AsArray().Select(item => item!.AsObject()).Single(item => item["name"]!.GetValue<string>() == name);
+
+    [Fact]
+    public async Task A_project_without_profiles_reports_an_empty_profile_list_and_no_local_file()
+    {
+        JsonObject state = await InitSample();
+
+        JsonObject profiles = Profiles(state);
+        Assert.Null(profiles["active"]);
+        Assert.Equal("none", profiles["selectedBy"]!.GetValue<string>());
+        Assert.Null(profiles["error"]);
+        Assert.Empty(profiles["items"]!.AsArray());
+        Assert.False(File.Exists(LocalProfilesPath));
+    }
+
+    [Fact]
+    public async Task profile_add_starts_a_copy_of_the_top_level_sources_in_the_asked_file()
+    {
+        JsonObject state = await InitSample();
+        int top = state["config"]!["sources"]!.AsArray().Count;
+
+        state = await Call("profile.add", new JsonObject { ["name"] = "Shared", ["local"] = false });
+        Assert.False(File.Exists(LocalProfilesPath));
+        Assert.Contains("\"Shared\"", File.ReadAllText(_temp.Combine("holysheet.json")));
+        JsonObject shared = Item(state, "Shared");
+        Assert.False(shared["local"]!.GetValue<bool>());
+        Assert.Equal(top, shared["sources"]!.AsArray().Count);
+        Assert.Equal(top, shared["states"]!.AsArray().Count);
+        Assert.NotNull(shared["states"]![0]!["exists"]);
+
+        string configBefore = File.ReadAllText(_temp.Combine("holysheet.json"));
+        state = await Call("profile.add", new JsonObject { ["name"] = "Mine", ["local"] = true });
+        Assert.Equal(configBefore, File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.Contains("\"Mine\"", File.ReadAllText(LocalProfilesPath));
+        Assert.True(Item(state, "Mine")["local"]!.GetValue<bool>());
+        Assert.True(File.Exists(_temp.Combine(".holysheet", "local", ".gitignore")));
+        Assert.Equal(["Mine", "Shared"], Profiles(state)["items"]!.AsArray().Select(item => item!["name"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task profile_add_rejects_a_bad_or_taken_name_with_the_engine_message_and_writes_nothing()
+    {
+        await InitSample();
+        await Call("profile.add", new JsonObject { ["name"] = "Dev", ["local"] = false });
+        string before = File.ReadAllText(_temp.Combine("holysheet.json"));
+
+        RpcException duplicate = await Assert.ThrowsAsync<RpcException>(() => Call("profile.add", new JsonObject { ["name"] = "Dev", ["local"] = true }));
+        Assert.Contains("'Dev' already exists", duplicate.Message);
+        Assert.Contains("Pick another name.", duplicate.Message);
+        RpcException invalid = await Assert.ThrowsAsync<RpcException>(() => Call("profile.add", new JsonObject { ["name"] = "bad name", ["local"] = true }));
+        Assert.Contains("not valid", invalid.Message);
+
+        Assert.Equal(before, File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.False(File.Exists(LocalProfilesPath));
+    }
+
+    [Fact]
+    public async Task profile_use_saves_the_choice_to_the_local_file_only_and_null_means_the_top_level_sources()
+    {
+        await InitSample();
+        await Call("profile.add", new JsonObject { ["name"] = "Dev", ["local"] = false });
+        string configBefore = File.ReadAllText(_temp.Combine("holysheet.json"));
+
+        JsonObject state = await Call("profile.use", new JsonObject { ["name"] = "Dev" });
+        Assert.Equal("Dev", Profiles(state)["active"]!.GetValue<string>());
+        Assert.Equal("localFile", Profiles(state)["selectedBy"]!.GetValue<string>());
+        Assert.Equal(configBefore, File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.Contains("\"profile\": \"Dev\"", File.ReadAllText(LocalProfilesPath));
+
+        state = await Call("profile.use", new JsonObject { ["name"] = null });
+        Assert.Null(Profiles(state)["active"]);
+        Assert.Equal("localFile", Profiles(state)["selectedBy"]!.GetValue<string>());
+        Assert.Contains("\"profile\": \"\"", File.ReadAllText(LocalProfilesPath));
+        Assert.Equal(configBefore, File.ReadAllText(_temp.Combine("holysheet.json")));
+    }
+
+    [Fact]
+    public async Task profile_use_of_an_unknown_name_is_an_error_and_writes_no_local_file()
+    {
+        await InitSample();
+
+        RpcException error = await Assert.ThrowsAsync<RpcException>(() => Call("profile.use", new JsonObject { ["name"] = "Nope" }));
+
+        Assert.Contains("'Nope' does not exist", error.Message);
+        Assert.False(File.Exists(LocalProfilesPath));
+    }
+
+    [Fact]
+    public async Task profile_save_replaces_the_sources_in_the_store_that_holds_the_profile()
+    {
+        await InitSample();
+        await Call("profile.add", new JsonObject { ["name"] = "Shared", ["local"] = false });
+        await Call("profile.add", new JsonObject { ["name"] = "Mine", ["local"] = true });
+        var sources = new JsonArray(new JsonObject { ["type"] = "csv", ["path"] = "Other", ["name"] = null });
+
+        string configBefore = File.ReadAllText(_temp.Combine("holysheet.json"));
+        JsonObject state = await Call("profile.save", new JsonObject { ["name"] = "Mine", ["sources"] = sources.DeepClone() });
+        Assert.Equal(configBefore, File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.Equal("Other", Item(state, "Mine")["sources"]![0]!["path"]!.GetValue<string>());
+        Assert.Contains("Other", File.ReadAllText(LocalProfilesPath));
+
+        string localBefore = File.ReadAllText(LocalProfilesPath);
+        state = await Call("profile.save", new JsonObject { ["name"] = "Shared", ["sources"] = sources.DeepClone() });
+        Assert.Equal(localBefore, File.ReadAllText(LocalProfilesPath));
+        Assert.Single(Item(state, "Shared")["sources"]!.AsArray());
+        Assert.Contains("Other", File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.False(Item(state, "Shared")["states"]![0]!["exists"]!.GetValue<bool>());
+
+        RpcException error = await Assert.ThrowsAsync<RpcException>(() => Call("profile.save", new JsonObject { ["name"] = "Nope", ["sources"] = sources.DeepClone() }));
+        Assert.Contains("'Nope' does not exist", error.Message);
+    }
+
+    [Fact]
+    public async Task profile_remove_deletes_from_the_right_file_and_clears_a_selection_that_named_it()
+    {
+        await InitSample();
+        await Call("profile.add", new JsonObject { ["name"] = "Shared", ["local"] = false });
+        await Call("profile.add", new JsonObject { ["name"] = "Mine", ["local"] = true });
+        await Call("profile.use", new JsonObject { ["name"] = "Mine" });
+
+        JsonObject state = await Call("profile.remove", new JsonObject { ["name"] = "Mine" });
+        Assert.Equal(["Shared"], Profiles(state)["items"]!.AsArray().Select(item => item!["name"]!.GetValue<string>()));
+        Assert.Null(Profiles(state)["active"]);
+        Assert.Equal("none", Profiles(state)["selectedBy"]!.GetValue<string>());
+        Assert.DoesNotContain("Mine", File.ReadAllText(LocalProfilesPath));
+        Assert.Contains("\"Shared\"", File.ReadAllText(_temp.Combine("holysheet.json")));
+
+        state = await Call("profile.remove", new JsonObject { ["name"] = "Shared" });
+        Assert.Empty(Profiles(state)["items"]!.AsArray());
+        Assert.DoesNotContain("Shared", File.ReadAllText(_temp.Combine("holysheet.json")));
+
+        RpcException error = await Assert.ThrowsAsync<RpcException>(() => Call("profile.remove", new JsonObject { ["name"] = "Shared" }));
+        Assert.Contains("'Shared' does not exist", error.Message);
+    }
+
+    [Fact]
+    public async Task A_selection_that_names_a_missing_profile_is_reported_in_the_state()
+    {
+        await InitSample();
+        Directory.CreateDirectory(_temp.Combine(".holysheet", "local"));
+        File.WriteAllText(LocalProfilesPath, "{ \"profile\": \"Gone\" }");
+
+        JsonObject profiles = Profiles(await Call("project.state"));
+
+        Assert.Null(profiles["active"]);
+        Assert.Contains("'Gone' does not exist", profiles["error"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task A_new_project_checks_builds_and_is_then_up_to_date()
     {

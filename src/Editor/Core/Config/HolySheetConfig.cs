@@ -324,6 +324,14 @@ namespace HolySheet.Core.Config
             return config;
         }
 
+        public static List<SourceConfig> ParseSourcesText(string json)
+        {
+            IReadOnlyList<JsonValue>? items = JsonValue.Parse(json).AsArray;
+            return ParseSources(items ?? throw new JsonFormatException("\"sources\" must be an array"));
+        }
+
+        public static string SourcesToJsonText(IEnumerable<SourceConfig> sources) => SourcesToJson(sources).ToJson(false);
+
         internal static List<SourceConfig> ParseSources(IReadOnlyList<JsonValue>? items)
         {
             var sources = new List<SourceConfig>();

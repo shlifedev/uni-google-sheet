@@ -301,4 +301,216 @@ public class ProfileTests
         Assert.Equal("*", File.ReadAllText(ignore).Trim());
         Assert.Equal("Dev", LocalProfiles.Load(temp.Path).Selected);
     }
+
+    private static (HolySheetConfig Config, LocalProfiles Local) TwoStores()
+    {
+        var config = new HolySheetConfig { Sources = { Csv("Top") } };
+        config.Profiles["Dev"] = Profile(Csv("TrackedDev"));
+        config.Profiles["Prod"] = Profile(Csv("TrackedProd"));
+        var local = new LocalProfiles();
+        local.Profiles["Dev"] = Profile(Csv("MineDev"));
+        local.Profiles["Mine"] = Profile(Csv("MineOnly"));
+        return (config, local);
+    }
+
+    private static string Snapshot(HolySheetConfig config, LocalProfiles local) =>
+        config.ToJson() + "|" + local.Selected + "|" + string.Join(",", local.Profiles.Select(item => item.Key + "=" + string.Join("+", item.Value.Sources.Select(source => source.Path))));
+
+    [Fact]
+    public void List_reports_the_active_profile_and_who_selected_it()
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        ProfileListing none = ProfileSelection.List(config, local, null);
+        Assert.Null(none.Active);
+        Assert.Equal(ProfileSelectedBy.None, none.SelectedBy);
+        Assert.Null(none.Error);
+
+        config.DefaultProfile = "Prod";
+        ProfileListing byDefault = ProfileSelection.List(config, local, null);
+        Assert.Equal(("Prod", ProfileSelectedBy.ConfigDefault), (byDefault.Active, byDefault.SelectedBy));
+
+        local.Selected = "Mine";
+        ProfileListing byFile = ProfileSelection.List(config, local, null);
+        Assert.Equal(("Mine", ProfileSelectedBy.LocalFile), (byFile.Active, byFile.SelectedBy));
+
+        ProfileListing byEnvironment = ProfileSelection.List(config, local, "Prod");
+        Assert.Equal(("Prod", ProfileSelectedBy.Environment), (byEnvironment.Active, byEnvironment.SelectedBy));
+
+        local.Selected = "";
+        ProfileListing topLevel = ProfileSelection.List(config, local, null);
+        Assert.Null(topLevel.Active);
+        Assert.Null(topLevel.Error);
+    }
+
+    [Fact]
+    public void List_reports_an_error_for_a_missing_and_for_an_empty_selected_profile()
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        local.Selected = "Gone";
+        ProfileListing missing = ProfileSelection.List(config, local, null);
+        Assert.Null(missing.Active);
+        Assert.Contains("'Gone' does not exist", missing.Error);
+        Assert.Equal(3, missing.Entries.Count);
+
+        local.Profiles["Empty"] = Profile();
+        local.Selected = "Empty";
+        ProfileListing empty = ProfileSelection.List(config, local, null);
+        Assert.Null(empty.Active);
+        Assert.Contains("'Empty' has no source", empty.Error);
+        Assert.Contains(empty.Entries, entry => entry.Name == "Empty");
+    }
+
+    [Fact]
+    public void List_has_one_entry_per_name_and_the_local_one_wins()
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        ProfileListing listing = ProfileSelection.List(config, local, null);
+
+        Assert.Equal(["Dev", "Mine", "Prod"], listing.Entries.Select(entry => entry.Name));
+        Assert.Equal([true, true, false], listing.Entries.Select(entry => entry.IsLocal));
+        Assert.Equal("MineDev", listing.Entries[0].Profile.Sources[0].Path);
+        Assert.Equal("TrackedProd", listing.Entries[2].Profile.Sources[0].Path);
+    }
+
+    [Fact]
+    public void Use_sets_the_local_selection_and_none_beats_a_config_default()
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        config.DefaultProfile = "Prod";
+        var diagnostics = new DiagnosticBag();
+
+        Assert.True(ProfileEdits.Use(config, local, "Mine", diagnostics));
+        Assert.Equal("Mine", local.Selected);
+        Assert.True(ProfileEdits.Use(config, local, null, diagnostics));
+        Assert.Equal("", local.Selected);
+        Assert.Null(ProfileSelection.List(config, local, null).Active);
+        Assert.False(diagnostics.HasErrors);
+        Assert.Equal("Prod", config.DefaultProfile);
+    }
+
+    [Fact]
+    public void Use_with_an_unknown_name_fails_with_a_hint_and_changes_nothing()
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        local.Selected = "Mine";
+        string before = Snapshot(config, local);
+        var diagnostics = new DiagnosticBag();
+
+        Assert.False(ProfileEdits.Use(config, local, "Nope", diagnostics));
+
+        Diagnostic error = Assert.Single(diagnostics.Items);
+        Assert.Contains("'Nope' does not exist", error.Message);
+        Assert.Contains("Available profiles: Dev, Mine, Prod.", error.Message);
+        Assert.NotEmpty(error.Hint);
+        Assert.Equal(before, Snapshot(config, local));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Add_puts_a_copy_of_the_sources_in_the_asked_store(bool isLocal)
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        List<SourceConfig> sources = new() { Csv("A"), Csv("B") };
+        var diagnostics = new DiagnosticBag();
+
+        Assert.True(ProfileEdits.Add(config, local, "New-1.x", isLocal, sources, diagnostics));
+
+        ProfileConfig added = isLocal ? local.Profiles["New-1.x"] : config.Profiles["New-1.x"];
+        Assert.False(isLocal ? config.Profiles.ContainsKey("New-1.x") : local.Profiles.ContainsKey("New-1.x"));
+        Assert.Equal(["A", "B"], added.Sources.Select(source => source.Path));
+        Assert.NotSame(sources[0], added.Sources[0]);
+        sources[0].Path = "Changed";
+        Assert.Equal("A", added.Sources[0].Path);
+        Assert.False(diagnostics.HasErrors);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("bad name")]
+    [InlineData("Dev")]
+    [InlineData("Mine")]
+    [InlineData("Prod")]
+    public void A_failed_add_reports_one_error_with_a_hint_and_changes_nothing(string name)
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        string before = Snapshot(config, local);
+        var diagnostics = new DiagnosticBag();
+
+        Assert.False(ProfileEdits.Add(config, local, name, true, new[] { Csv("A") }, diagnostics));
+
+        Diagnostic error = Assert.Single(diagnostics.Items);
+        Assert.Equal(Severity.Error, error.Severity);
+        Assert.NotEmpty(error.Message);
+        Assert.NotEmpty(error.Hint);
+        Assert.Equal(before, Snapshot(config, local));
+    }
+
+    [Fact]
+    public void Remove_takes_the_profile_from_the_store_Choose_reads_first()
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        var diagnostics = new DiagnosticBag();
+
+        Assert.True(ProfileEdits.Remove(config, local, "Dev", diagnostics));
+        Assert.False(local.Profiles.ContainsKey("Dev"));
+        Assert.True(config.Profiles.ContainsKey("Dev"));
+
+        Assert.True(ProfileEdits.Remove(config, local, "Dev", diagnostics));
+        Assert.False(config.Profiles.ContainsKey("Dev"));
+        Assert.False(diagnostics.HasErrors);
+    }
+
+    [Fact]
+    public void Remove_clears_the_selection_and_the_config_default_that_named_it()
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        config.DefaultProfile = "Prod";
+        local.Selected = "Mine";
+        var diagnostics = new DiagnosticBag();
+
+        Assert.True(ProfileEdits.Remove(config, local, "Mine", diagnostics));
+        Assert.Null(local.Selected);
+        Assert.Equal("Prod", config.DefaultProfile);
+
+        local.Selected = "Prod";
+        Assert.True(ProfileEdits.Remove(config, local, "Prod", diagnostics));
+        Assert.Null(local.Selected);
+        Assert.Null(config.DefaultProfile);
+
+        local.Selected = "";
+        Assert.True(ProfileEdits.Remove(config, local, "Dev", diagnostics));
+        Assert.Equal("", local.Selected);
+    }
+
+    [Fact]
+    public void Removing_a_local_profile_leaves_holysheet_json_as_it_was()
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        config.DefaultProfile = "Dev";
+        string before = config.ToJson();
+        var diagnostics = new DiagnosticBag();
+
+        Assert.True(ProfileEdits.Remove(config, local, "Dev", diagnostics));
+
+        Assert.False(local.Profiles.ContainsKey("Dev"));
+        Assert.Equal(before, config.ToJson());
+    }
+
+    [Fact]
+    public void Removing_a_missing_profile_reports_one_error_with_a_hint_and_changes_nothing()
+    {
+        (HolySheetConfig config, LocalProfiles local) = TwoStores();
+        config.DefaultProfile = "Prod";
+        local.Selected = "Mine";
+        string before = Snapshot(config, local);
+        var diagnostics = new DiagnosticBag();
+
+        Assert.False(ProfileEdits.Remove(config, local, "Nope", diagnostics));
+
+        Diagnostic error = Assert.Single(diagnostics.Items);
+        Assert.Contains("'Nope' does not exist", error.Message);
+        Assert.NotEmpty(error.Hint);
+        Assert.Equal(before, Snapshot(config, local));
+    }
 }

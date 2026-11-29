@@ -98,12 +98,26 @@ export interface SourceState {
   snapshotResolved: string | null;
 }
 
+export interface ProfileItem {
+  name: string;
+  local: boolean;
+  sources: SourceConfig[];
+  states: SourceState[];
+}
+
+export interface ProfilesState {
+  active: string | null;
+  selectedBy: "none" | "localFile" | "configDefault" | "environment";
+  error: string | null;
+  items: ProfileItem[];
+}
+
 export interface ProjectState {
   dir: string | null;
   configPath: string | null;
   hasConfig: boolean;
   canPreviewOffline?: boolean;
-  profile?: string | null;
+  profiles?: ProfilesState | null;
   config: HolySheetConfig | null;
   configError: string | null;
   unityProject: boolean;

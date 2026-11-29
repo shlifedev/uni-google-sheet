@@ -442,6 +442,27 @@ select.field {
   border-radius: var(--radius);
 }
 
+.profile-menu {
+  flex: none;
+  max-width: 180px;
+  height: 22px;
+  margin-right: 4px;
+}
+
+.profile-menu.bad {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.profile-menu .caret {
+  display: inline-flex;
+  color: var(--text-3);
+}
+
+.profile-menu .caret svg {
+  transform: rotate(90deg);
+}
+
 .status:hover {
   background: var(--surface-2);
 }
@@ -852,6 +873,11 @@ select.field {
   color: var(--error);
 }
 
+.badge.accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .badge.warning {
   background: var(--warning-soft);
   color: var(--warning);
@@ -994,6 +1020,43 @@ select.field {
 
 .warning-text {
   color: var(--warning);
+  font-size: 11px;
+}
+
+.profile-block {
+  margin-bottom: 10px;
+}
+
+.profile-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 0 0 4px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+
+.profile-head .name {
+  font-weight: 600;
+}
+
+.profile-body {
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  margin-left: 4px;
+}
+
+.profile-warning {
+  margin: 0 0 6px 2px;
+}
+
+.profile-empty {
+  margin: 0 0 8px 2px;
+}
+
+.profile-error {
+  margin: 0 0 0 2px;
   font-size: 11px;
 }
 

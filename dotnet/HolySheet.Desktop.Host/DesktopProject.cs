@@ -109,6 +109,7 @@ public sealed class DesktopProject
             ["configError"] = null,
             ["unityProject"] = directory != null && ProjectInit.IsUnityProject(directory),
             ["sources"] = new JsonArray(),
+            ["profiles"] = null,
             ["keyFileExists"] = false,
             ["keyIgnored"] = false,
             ["running"] = IsRunning,
@@ -133,13 +134,49 @@ public sealed class DesktopProject
 
         HolySheetConfig run = ForRun(config);
         state["canPreviewOffline"] = run.CanPreviewOffline();
-        state["profile"] = run.ActiveProfile;
+        state["profiles"] = ProfilesState(config);
         state["config"] = JsonNode.Parse(config.ToJson());
         state["sources"] = Json.Array(config.Sources.Select(source => (JsonNode?)SourceState(config, source)));
         string keyFile = config.Resolve(config.Signing.PrivateKeyFile ?? KeyPairWriter.DefaultFileName);
         state["keyFileExists"] = File.Exists(keyFile);
         state["keyIgnored"] = KeyPairWriter.IsIgnored(directory, Path.GetFileName(keyFile));
         return state;
+    }
+
+    private static JsonObject ProfilesState(HolySheetConfig config)
+    {
+        LocalProfiles local;
+        string? loadError = null;
+        try
+        {
+            local = LocalProfiles.Load(config.BaseDirectory);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonFormatException)
+        {
+            local = new LocalProfiles();
+            loadError = exception.Message;
+        }
+
+        ProfileListing listing = ProfileSelection.List(config, local);
+        return new JsonObject
+        {
+            ["active"] = listing.Active,
+            ["selectedBy"] = listing.SelectedBy switch
+            {
+                ProfileSelectedBy.LocalFile => "localFile",
+                ProfileSelectedBy.ConfigDefault => "configDefault",
+                ProfileSelectedBy.Environment => "environment",
+                _ => "none"
+            },
+            ["error"] = loadError ?? listing.Error,
+            ["items"] = Json.Array(listing.Entries.Select(entry => (JsonNode?)new JsonObject
+            {
+                ["name"] = entry.Name,
+                ["local"] = entry.IsLocal,
+                ["sources"] = JsonNode.Parse(HolySheetConfig.SourcesToJsonText(entry.Profile.Sources)),
+                ["states"] = Json.Array(entry.Profile.Sources.Select(source => (JsonNode?)SourceState(config, source)))
+            }))
+        };
     }
 
     private static HolySheetConfig ForRun(HolySheetConfig document)
@@ -183,6 +220,57 @@ public sealed class DesktopProject
         config.Save(ConfigPath);
         JsonObject state = State();
         state["diagnostics"] = Json.Array(diagnostics.Items.Select(RunJson.Diagnostic));
+        return state;
+    }
+
+    public JsonObject UseProfile(string? name) =>
+        EditProfiles((config, local, diagnostics) => ProfileEdits.Use(config, local, name, diagnostics));
+
+    public JsonObject AddProfile(string name, bool isLocal) =>
+        EditProfiles((config, local, diagnostics) => ProfileEdits.Add(config, local, name, isLocal, config.Sources, diagnostics));
+
+    public JsonObject RemoveProfile(string name) =>
+        EditProfiles((config, local, diagnostics) => ProfileEdits.Remove(config, local, name, diagnostics));
+
+    public JsonObject SaveProfile(string name, JsonArray sources)
+    {
+        List<SourceConfig> parsed = HolySheetConfig.ParseSourcesText(Json.WithoutNulls(new JsonObject { ["sources"] = sources.DeepClone() })["sources"]!.ToJsonString());
+        return EditProfiles((config, local, diagnostics) => ProfileEdits.SetSources(config, local, name, parsed, diagnostics));
+    }
+
+    private JsonObject EditProfiles(Func<HolySheetConfig, LocalProfiles, DiagnosticBag, bool> edit)
+    {
+        RequireDirectory();
+        HolySheetConfig config = HolySheetConfig.Load(ConfigPath);
+        LocalProfiles local = LocalProfiles.Load(config.BaseDirectory);
+        string configBefore = config.ToJson();
+        string localBefore = local.ToJson();
+        var diagnostics = new DiagnosticBag();
+        if (!edit(config, local, diagnostics))
+        {
+            Diagnostic error = diagnostics.Items[0];
+            throw new RpcException(RpcException.ToolError, error.Hint.Length > 0 ? error.Message + " " + error.Hint : error.Message);
+        }
+
+        bool configChanged = config.ToJson() != configBefore;
+        if (configChanged)
+        {
+            config.Save(ConfigPath);
+        }
+
+        if (local.ToJson() != localBefore)
+        {
+            local.Save(config.BaseDirectory);
+        }
+
+        JsonObject state = State();
+        if (configChanged)
+        {
+            var problems = new DiagnosticBag();
+            config.Validate(problems, requireSources: false);
+            state["diagnostics"] = Json.Array(problems.Items.Select(RunJson.Diagnostic));
+        }
+
         return state;
     }
 

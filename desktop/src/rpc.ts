@@ -6,6 +6,7 @@ import type {
   Preview,
   ProjectState,
   RunResult,
+  SourceConfig,
   TableModel,
   HolySheetConfig,
   VerifyReport,
@@ -43,6 +44,10 @@ export const rpc = {
   init: (dir: string, sample: boolean, unity?: boolean) => call<ProjectState>("project.init", { dir, sample, unity }),
   close: () => call<ProjectState>("project.close"),
   saveConfig: (config: HolySheetConfig) => call<ProjectState>("config.save", { config }),
+  useProfile: (name: string | null) => call<ProjectState>("profile.use", { name }),
+  addProfile: (name: string, local: boolean) => call<ProjectState>("profile.add", { name, local }),
+  removeProfile: (name: string) => call<ProjectState>("profile.remove", { name }),
+  saveProfile: (name: string, sources: SourceConfig[]) => call<ProjectState>("profile.save", { name, sources }),
   run: (commit: boolean, offline: boolean, only: string[] = [], refreshGoogle = false) =>
     call<RunResult>("run", { commit, offline, only, refreshGoogle }),
   localCopy: (params: { workbook: string; sheet: string; useLocal: boolean }) => call<RunResult>("source.localCopy", params),
