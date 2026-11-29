@@ -147,9 +147,9 @@ namespace HolySheet.Core.Sources
             return Array.Empty<Workbook>();
         }
 
-        private sealed record DriveFile(string Id, string Name, string MimeType, long? Version);
+        internal sealed record DriveFile(string Id, string Name, string MimeType, long? Version);
 
-        private static string Link(DriveFile file) => file.MimeType == SpreadsheetMimeType
+        internal static string Link(DriveFile file) => file.MimeType == SpreadsheetMimeType
             ? GoogleSheetsSource.SpreadsheetLink(file.Id)
             : "https://drive.google.com/file/d/" + Uri.EscapeDataString(file.Id) + "/view";
 
@@ -181,6 +181,12 @@ namespace HolySheet.Core.Sources
             }
 
             return folder?.GetString("name") ?? folderId;
+        }
+
+        internal async Task<List<DriveFile>> ListFolderAsync(GoogleSheetsSource helper, HttpClient client, GoogleSheetsSource.ResolvedAuth auth, CancellationToken cancellationToken)
+        {
+            _account = auth.Account;
+            return await ListAsync(helper, client, source.FolderId ?? "", auth.ApiKey, auth.Bearer, cancellationToken).ConfigureAwait(false);
         }
 
         private async Task<List<DriveFile>> ListAsync(GoogleSheetsSource helper, HttpClient client, string folderId, string? apiKey, string? bearer, CancellationToken cancellationToken)

@@ -88,8 +88,6 @@ namespace HolySheet.Core.Sources
 
         private const int DefaultColumns = 26;
 
-        private const string SpreadsheetLinkPrefix = "https://docs.google.com/spreadsheets/d/";
-
         public static async Task<PushResult> RunAsync(HolySheetConfig runConfig, PushOptions options, CancellationToken cancellationToken)
         {
             Guard.NotNull(runConfig, nameof(runConfig));
@@ -264,38 +262,15 @@ namespace HolySheet.Core.Sources
             public async Task PlanSourceAsync(HttpClient client, SourceConfig source, string location, List<Spreadsheet> spreadsheets, List<PushedTab> tabs, CancellationToken cancellationToken)
             {
                 string directory = config.Resolve(source.Snapshot!);
-                var targets = new List<(string Workbook, string Id, string Link, string Directory)>();
+                string[] snapshotFolders = Array.Empty<string>();
                 if (source.Type == SourceType.GoogleFolder)
                 {
-                    if (!File.Exists(Path.Combine(directory, GoogleFolderSource.IndexFileName)))
+                    snapshotFolders = Directory.Exists(directory) ? Directory.GetDirectories(directory).Select(folder => Path.GetFileName(folder)).OrderBy(name => name, StringComparer.Ordinal).ToArray() : Array.Empty<string>();
+                    if (snapshotFolders.Length == 0)
                     {
                         diagnostics.AddWarning(location, "The Drive folder has no saved snapshot yet, so there is nothing to push.", "Build once online; that build saves the snapshot.");
                         return;
                     }
-
-                    foreach (KeyValuePair<string, (string Name, string? Link)> entry in GoogleFolderSource.ReadIndex(directory).OrderBy(entry => entry.Key, StringComparer.Ordinal))
-                    {
-                        string? link = entry.Value.Link;
-                        if (link == null || !link.StartsWith(SpreadsheetLinkPrefix, StringComparison.Ordinal))
-                        {
-                            diagnostics.AddWarning($"{location} / {entry.Value.Name}", "The file is an .xlsx file, not a Google spreadsheet, so it is skipped.", "Convert it to a Google spreadsheet in Drive to push to it.");
-                            tabs.Add(new PushedTab(entry.Value.Name, "", link ?? "", PushTabStatus.Skipped, 0, false, "an .xlsx file cannot be pushed"));
-                            continue;
-                        }
-
-                        targets.Add((entry.Value.Name, SourceConfig.ExtractGoogleId(link), link, Path.Combine(directory, entry.Key)));
-                    }
-                }
-                else
-                {
-                    string id = source.SpreadsheetId ?? "";
-                    string workbook = source.Name ?? (Directory.Exists(directory) ? SnapshotIndex.Read(directory).Workbook : null) ?? id;
-                    targets.Add((workbook, id, GoogleSheetsSource.SpreadsheetLink(id), directory));
-                }
-
-                if (targets.Count == 0)
-                {
-                    return;
                 }
 
                 var pushSource = new GoogleSheetsSource(source, config.BaseDirectory, BuiltinCsvParser.Instance, null, options.HttpHandler, endpoints, credentialProviders: options.CredentialProviders)
@@ -308,6 +283,47 @@ namespace HolySheet.Core.Sources
                     diagnostics.AddError(location, auth.ApiKey != null ? "An API key cannot write to a spreadsheet." : "A link-shared spreadsheet cannot be written without credentials.",
                         "Use a service account (auth.type serviceAccount) or an OAuth access token with the spreadsheets scope, and share the spreadsheet with that account as an editor.");
                     return;
+                }
+
+                var targets = new List<(string Workbook, string Id, string Link, string Directory)>();
+                if (source.Type == SourceType.GoogleFolder)
+                {
+                    var folder = new GoogleFolderSource(source, config.BaseDirectory, BuiltinCsvParser.Instance, null, options.HttpHandler, endpoints, credentialProviders: options.CredentialProviders);
+                    List<GoogleFolderSource.DriveFile> listed = await folder.ListFolderAsync(pushSource, client, auth, cancellationToken).ConfigureAwait(false);
+                    var listedFolders = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (IGrouping<string, GoogleFolderSource.DriveFile> group in listed.GroupBy(file => GoogleSheetsSource.SafeFileName(file.Name), StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal))
+                    {
+                        listedFolders.Add(group.Key);
+                        if (group.Count() > 1)
+                        {
+                            diagnostics.AddError($"{location} / {group.First().Name}", $"Files in the Drive folder share the snapshot folder name '{group.Key}': {string.Join(", ", group.Select(file => $"'{file.Name}' ({file.Id})"))}.",
+                                "Rename all but one of them: the file name is the workbook name, and it must be unique.");
+                            continue;
+                        }
+
+                        GoogleFolderSource.DriveFile file = group.Single();
+                        string link = GoogleFolderSource.Link(file);
+                        if (file.MimeType != GoogleFolderSource.SpreadsheetMimeType)
+                        {
+                            diagnostics.AddWarning($"{location} / {file.Name}", "The file is an .xlsx file, not a Google spreadsheet, so it is skipped.", "Convert it to a Google spreadsheet in Drive to push to it.");
+                            tabs.Add(new PushedTab(file.Name, "", link, PushTabStatus.Skipped, 0, false, "an .xlsx file cannot be pushed"));
+                            continue;
+                        }
+
+                        targets.Add((file.Name, file.Id, link, Path.Combine(directory, group.Key)));
+                    }
+
+                    foreach (string name in snapshotFolders.Where(name => !listedFolders.Contains(name)))
+                    {
+                        diagnostics.AddWarning($"{location} / {name}", "The Drive folder has no spreadsheet of this name, so the snapshot folder is skipped and nothing is created in Drive.", "Rename the file in Drive back, or delete the snapshot folder if the workbook was removed.");
+                        tabs.Add(new PushedTab(name, "", GoogleFolderSource.FolderLink(source.FolderId ?? ""), PushTabStatus.Skipped, 0, false, "the Drive folder has no spreadsheet of this name"));
+                    }
+                }
+                else
+                {
+                    string id = source.SpreadsheetId ?? "";
+                    string workbook = source.Name ?? (Directory.Exists(directory) ? SnapshotIndex.Read(directory).Workbook : null) ?? id;
+                    targets.Add((workbook, id, GoogleSheetsSource.SpreadsheetLink(id), directory));
                 }
 
                 foreach ((string workbook, string id, string link, string snapshot) in targets)

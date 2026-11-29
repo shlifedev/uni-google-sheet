@@ -747,6 +747,53 @@ public class GooglePushTests
         Assert.Equal(["Quests", "Rewards"], result.Tabs.Where(tab => tab.Status == PushTabStatus.Pushed).Select(tab => tab.Workbook).OrderBy(name => name));
     }
 
+    [Fact]
+    public void A_folder_push_writes_to_the_spreadsheets_in_the_folder_even_when_workbooks_index_names_other_ones()
+    {
+        using var project = new Project(DriveFolder());
+        project.Google.Add("sheet-a", "Quests", ("Quest", Quest()));
+        project.Google.Add("sheet-copy", "Quests", ("Quest", Quest()));
+        project.Google.FolderFiles.Add(new FakeGoogle.Folder("sheet-a", "Quests", "application/vnd.google-apps.spreadsheet"));
+        Assert.True(project.Build().Success);
+        Directory.CreateDirectory(Path.GetDirectoryName(project.BaseFile("sheet-copy", "Quest.csv"))!);
+        File.Copy(project.BaseFile("sheet-a", "Quest.csv"), project.BaseFile("sheet-copy", "Quest.csv"));
+        File.WriteAllText(project.Snapshot("workbooks.index"), "Quests\tQuests\thttps://docs.google.com/spreadsheets/d/sheet-copy/edit\n");
+        EditSnapshot(project.Snapshot("Quests", "Quest.csv"), "1,First steps,1", "1,Hello,1");
+
+        PushResult result = project.Push();
+
+        Assert.True(result.Success, Errors(result));
+        Assert.Equal([("sheet-a", "'Quest'!B4")], project.Google.Writes.Select(write => (write.SpreadsheetId, write.Range)));
+        Assert.Equal("Hello", project.Google.Grid("sheet-a", "Quest")[3][1]);
+        Assert.Equal("First steps", project.Google.Grid("sheet-copy", "Quest")[3][1]);
+        Assert.Equal(["sheet-a"], result.Tabs.Where(tab => tab.Status == PushTabStatus.Pushed).Select(tab => tab.Link.Split('/')[5]));
+    }
+
+    [Fact]
+    public void A_snapshot_folder_without_a_spreadsheet_of_that_name_in_the_Drive_folder_is_skipped_and_nothing_is_created()
+    {
+        using var project = new Project(DriveFolder());
+        project.Google.Add("sheet-a", "Quests", ("Quest", Quest()));
+        project.Google.Add("sheet-b", "Rewards", ("Reward", Reward()));
+        project.Google.FolderFiles.Add(new FakeGoogle.Folder("sheet-a", "Quests", "application/vnd.google-apps.spreadsheet"));
+        project.Google.FolderFiles.Add(new FakeGoogle.Folder("sheet-b", "Rewards", "application/vnd.google-apps.spreadsheet"));
+        Assert.True(project.Build().Success);
+        project.Google.FolderFiles.RemoveAll(file => file.Id == "sheet-b");
+        EditSnapshot(project.Snapshot("Quests", "Quest.csv"), "1,First steps,1", "1,Hello,1");
+        EditSnapshot(project.Snapshot("Rewards", "Reward.csv"), "1,Gold", "1,Silver");
+
+        PushResult result = project.Push();
+
+        Assert.True(result.Success, Errors(result));
+        Assert.Equal([("sheet-a", "'Quest'!B4")], project.Google.Writes.Select(write => (write.SpreadsheetId, write.Range)));
+        Assert.Equal("Gold", project.Google.Grid("sheet-b", "Reward")[3][1]);
+        Assert.Empty(project.Google.AddedTabs);
+        Assert.DoesNotContain(project.Google.Requests, request => request.Contains("sheet-b", StringComparison.Ordinal) && request.StartsWith("POST", StringComparison.Ordinal));
+        PushedTab skipped = Assert.Single(result.Tabs, tab => tab.Workbook == "Rewards");
+        Assert.Equal(PushTabStatus.Skipped, skipped.Status);
+        Assert.Contains("no spreadsheet", skipped.Note);
+    }
+
     private static void EditSnapshot(string path, string oldText, string newText)
     {
         string text = File.ReadAllText(path);
