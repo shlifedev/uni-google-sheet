@@ -158,6 +158,8 @@ public sealed class DesktopProject
         }
 
         ProfileListing listing = ProfileSelection.List(config, local);
+        var items = new List<JsonNode?> { ProfileItem(config, null, false, config, null) };
+        items.AddRange(listing.Entries.Select(entry => ProfileItem(config, entry.Name, entry.IsLocal, entry.Settings, entry.Error)));
         return new JsonObject
         {
             ["active"] = listing.Active,
@@ -169,13 +171,22 @@ public sealed class DesktopProject
                 _ => "none"
             },
             ["error"] = loadError ?? listing.Error,
-            ["items"] = Json.Array(listing.Entries.Select(entry => (JsonNode?)new JsonObject
-            {
-                ["name"] = entry.Name,
-                ["local"] = entry.IsLocal,
-                ["sources"] = JsonNode.Parse(HolySheetConfig.SourcesToJsonText(entry.Profile.Sources)),
-                ["states"] = Json.Array(entry.Profile.Sources.Select(source => (JsonNode?)SourceState(config, source)))
-            }))
+            ["items"] = Json.Array(items)
+        };
+    }
+
+    private static JsonObject ProfileItem(HolySheetConfig document, string? name, bool isLocal, HolySheetConfig? settings, string? error)
+    {
+        string keyFile = settings == null ? "" : document.Resolve(settings.Signing.PrivateKeyFile ?? KeyPairWriter.DefaultFileName);
+        return new JsonObject
+        {
+            ["name"] = name,
+            ["local"] = isLocal,
+            ["error"] = error,
+            ["config"] = settings == null ? null : JsonNode.Parse(settings.ToSettingsJson()),
+            ["sources"] = Json.Array((settings?.Sources ?? []).Select(source => (JsonNode?)SourceState(document, source))),
+            ["keyFileExists"] = settings != null && File.Exists(keyFile),
+            ["keyIgnored"] = settings != null && KeyPairWriter.IsIgnored(document.BaseDirectory, Path.GetFileName(keyFile))
         };
     }
 
@@ -211,31 +222,64 @@ public sealed class DesktopProject
         };
     }
 
-    public JsonObject SaveConfig(JsonObject edited)
-    {
-        string directory = RequireDirectory();
-        HolySheetConfig config = HolySheetConfig.Parse(Json.WithoutNulls(edited).ToJsonString(), directory);
-        var diagnostics = new DiagnosticBag();
-        config.Validate(diagnostics, requireSources: false);
-        config.Save(ConfigPath);
-        JsonObject state = State();
-        state["diagnostics"] = Json.Array(diagnostics.Items.Select(RunJson.Diagnostic));
-        return state;
-    }
-
     public JsonObject UseProfile(string? name) =>
         EditProfiles((config, local, diagnostics) => ProfileEdits.Use(config, local, name, diagnostics));
 
-    public JsonObject AddProfile(string name, bool isLocal) =>
-        EditProfiles((config, local, diagnostics) => ProfileEdits.Add(config, local, name, isLocal, config.Sources, diagnostics));
+    public JsonObject AddProfile(string name, bool isLocal, string? from) =>
+        EditProfiles((config, local, diagnostics) => ProfileSelection.SettingsOf(config, local, from, diagnostics) is { } settings
+            && ProfileEdits.Add(config, local, name, isLocal, ProfileConfig.FromSettings(settings), diagnostics));
+
+    public JsonObject RenameProfile(string name, string to) =>
+        EditProfiles((config, local, diagnostics) => ProfileEdits.Rename(config, local, name, to, diagnostics));
 
     public JsonObject RemoveProfile(string name) =>
         EditProfiles((config, local, diagnostics) => ProfileEdits.Remove(config, local, name, diagnostics));
 
-    public JsonObject SaveProfile(string name, JsonArray sources)
+    public JsonObject SaveProfile(string? name, JsonObject edited)
     {
-        List<SourceConfig> parsed = HolySheetConfig.ParseSourcesText(Json.WithoutNulls(new JsonObject { ["sources"] = sources.DeepClone() })["sources"]!.ToJsonString());
-        return EditProfiles((config, local, diagnostics) => ProfileEdits.SetSources(config, local, name, parsed, diagnostics));
+        HolySheetConfig settings = HolySheetConfig.Parse(Json.WithoutNulls(edited).ToJsonString(), RequireDirectory());
+        return EditProfiles((config, local, diagnostics) =>
+        {
+            if (name != null)
+            {
+                return ProfileEdits.Replace(config, local, name, settings, diagnostics);
+            }
+
+            config.CopySettingsFrom(settings);
+            return true;
+        });
+    }
+
+    private static bool EditSettings(HolySheetConfig config, LocalProfiles local, string? profile, DiagnosticBag diagnostics, Action<HolySheetConfig> change)
+    {
+        if (profile == null)
+        {
+            change(config);
+            return true;
+        }
+
+        if (ProfileSelection.SettingsOf(config, local, profile, diagnostics) is not { } settings)
+        {
+            return false;
+        }
+
+        change(settings);
+        return ProfileEdits.Replace(config, local, profile, settings, diagnostics);
+    }
+
+    private HolySheetConfig SettingsFor(string? profile)
+    {
+        RequireDirectory();
+        HolySheetConfig config = HolySheetConfig.Load(ConfigPath);
+        var diagnostics = new DiagnosticBag();
+        return ProfileSelection.SettingsOf(config, profile == null ? new LocalProfiles() : LocalProfiles.Load(config.BaseDirectory), profile, diagnostics)
+            ?? throw Failure(diagnostics);
+    }
+
+    private static RpcException Failure(DiagnosticBag diagnostics)
+    {
+        Diagnostic error = diagnostics.Items[0];
+        return new RpcException(RpcException.ToolError, error.Hint.Length > 0 ? error.Message + " " + error.Hint : error.Message);
     }
 
     private JsonObject EditProfiles(Func<HolySheetConfig, LocalProfiles, DiagnosticBag, bool> edit)
@@ -248,8 +292,7 @@ public sealed class DesktopProject
         var diagnostics = new DiagnosticBag();
         if (!edit(config, local, diagnostics))
         {
-            Diagnostic error = diagnostics.Items[0];
-            throw new RpcException(RpcException.ToolError, error.Hint.Length > 0 ? error.Message + " " + error.Hint : error.Message);
+            throw Failure(diagnostics);
         }
 
         bool configChanged = config.ToJson() != configBefore;
@@ -382,36 +425,33 @@ public sealed class DesktopProject
         return LocateSource(book, page);
     }
 
-    public JsonObject CreateKeyPair()
+    public JsonObject CreateKeyPair(string? profile)
     {
-        HolySheetConfig config = HolySheetConfig.Load(ConfigPath);
-        string path = KeyPairWriter.CreateForConfig(config);
-        config.Save(ConfigPath);
-        JsonObject state = State();
+        string? path = null;
+        JsonObject state = EditProfiles((config, local, diagnostics) => EditSettings(config, local, profile, diagnostics,
+            settings => path = KeyPairWriter.CreateForConfig(settings, profile == null ? KeyPairWriter.DefaultFileName : $"holysheet.{profile}.private.key")));
         state["privateKeyFile"] = path;
         return state;
     }
 
-    public JsonObject IgnoreKey()
+    public JsonObject IgnoreKey(string? profile)
     {
-        HolySheetConfig config = HolySheetConfig.Load(ConfigPath);
-        KeyPairWriter.AddToGitignore(RequireDirectory(), Path.GetFileName(config.Signing.PrivateKeyFile ?? KeyPairWriter.DefaultFileName));
+        HolySheetConfig settings = SettingsFor(profile);
+        KeyPairWriter.AddToGitignore(RequireDirectory(), Path.GetFileName(settings.Signing.PrivateKeyFile ?? KeyPairWriter.DefaultFileName));
         return State();
     }
 
-    public JsonObject StopSigning()
-    {
-        HolySheetConfig config = HolySheetConfig.Load(ConfigPath);
-        config.Signing.PublicKey = null;
-        config.Signing.PrivateKeyFile = null;
-        config.Signing.PrivateKeyEnv = null;
-        config.Save(ConfigPath);
-        return State();
-    }
+    public JsonObject StopSigning(string? profile) =>
+        EditProfiles((config, local, diagnostics) => EditSettings(config, local, profile, diagnostics, settings =>
+        {
+            settings.Signing.PublicKey = null;
+            settings.Signing.PrivateKeyFile = null;
+            settings.Signing.PrivateKeyEnv = null;
+        }));
 
-    public JsonObject Verify(string? dataDirectory)
+    public JsonObject Verify(string? dataDirectory, string? profile)
     {
-        HolySheetConfig config = HolySheetConfig.Load(ConfigPath);
+        HolySheetConfig config = SettingsFor(profile);
         string directory = string.IsNullOrEmpty(dataDirectory) ? config.Resolve(config.Output.Data) : config.Resolve(dataDirectory);
         VerifyReport report = DataVerifier.Verify(directory, config.Signing.PublicKey, config.Output.ManifestFile);
         return new JsonObject

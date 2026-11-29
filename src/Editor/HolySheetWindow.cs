@@ -41,6 +41,7 @@ namespace HolySheet.Editor
         private LocalProfiles _local = new LocalProfiles();
         private string? _localError;
         private string _newProfileName = "";
+        private readonly Dictionary<string, ProfileSourceEdit> _profileSources = new Dictionary<string, ProfileSourceEdit>();
         private string _page = "Tables";
         private string? _selectedTable;
         private string? _verifyReport;
@@ -443,6 +444,7 @@ namespace HolySheet.Editor
                 return;
             }
 
+            FlushProfileSources();
             try
             {
                 HolySheetProject.SaveConfig(_config);
@@ -454,6 +456,42 @@ namespace HolySheet.Editor
 
             SaveLocal();
             RefreshBanner();
+        }
+
+        private sealed class ProfileSourceEdit
+        {
+            public ProfileSourceEdit(List<SourceConfig> sources)
+            {
+                Sources = sources;
+                Saved = HolySheetConfig.SourcesToJsonText(sources);
+            }
+
+            public List<SourceConfig> Sources { get; }
+
+            public string Saved { get; set; }
+        }
+
+        private void FlushProfileSources()
+        {
+            if (_config == null)
+            {
+                return;
+            }
+
+            foreach (KeyValuePair<string, ProfileSourceEdit> edit in _profileSources)
+            {
+                string text = HolySheetConfig.SourcesToJsonText(edit.Value.Sources);
+                if (text == edit.Value.Saved)
+                {
+                    continue;
+                }
+
+                if (_local.Profiles.TryGetValue(edit.Key, out ProfileConfig? profile) || _config.Profiles.TryGetValue(edit.Key, out profile))
+                {
+                    profile.Sections.Set(ProfileConfig.SourcesSection, JsonValue.Parse(text));
+                    edit.Value.Saved = text;
+                }
+            }
         }
 
         private void SaveLocal()
@@ -2717,6 +2755,7 @@ namespace HolySheet.Editor
         private Foldout BuildProfiles()
         {
             ProfileListing listing = ProfileSelection.List(_config!, _local);
+            _profileSources.Clear();
             Foldout profiles = Section(T("Profiles"), "profiles", "Preset.Context", open: listing.Entries.Count > 0);
             VisualElement? toggle = profiles.Q(className: Foldout.toggleUssClassName);
             if (toggle != null)
@@ -2762,7 +2801,16 @@ namespace HolySheet.Editor
 
             var body = new VisualElement();
             body.AddToClassList("holysheet-profile__body");
-            AddSourceList(body, entry.Profile.Sources, warnEmpty: true);
+            if (entry.Settings == null)
+            {
+                body.Add(new HelpBox(entry.Error ?? "", HelpBoxMessageType.Warning));
+            }
+            else
+            {
+                _profileSources[entry.Name] = new ProfileSourceEdit(entry.Settings.Sources);
+                AddSourceList(body, entry.Settings.Sources, warnEmpty: true);
+            }
+
             block.Add(body);
             return block;
         }
@@ -2813,7 +2861,7 @@ namespace HolySheet.Editor
             }
 
             var diagnostics = new DiagnosticBag();
-            if (!ProfileEdits.Add(_config!, _local, _newProfileName.Trim(), isLocal, _config!.Sources, diagnostics))
+            if (!ProfileEdits.Add(_config!, _local, _newProfileName.Trim(), isLocal, ProfileConfig.FromSources(_config!.Sources), diagnostics))
             {
                 error.text = DescribeError(diagnostics);
                 return;

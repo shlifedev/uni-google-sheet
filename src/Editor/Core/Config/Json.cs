@@ -66,6 +66,13 @@ namespace HolySheet.Core.Config
 
         public static JsonValue Parse(string text) => new JsonReader(text).ReadDocument();
 
+        public JsonValue Clone() => Kind switch
+        {
+            JsonKind.Array => Array(((List<JsonValue>)_value!).Select(item => item.Clone())),
+            JsonKind.Object => FromObject(((JsonObject)_value!).Clone()),
+            _ => this
+        };
+
         public string ToJson(bool indented = true)
         {
             var builder = new StringBuilder();
@@ -216,6 +223,17 @@ namespace HolySheet.Core.Config
         public JsonObject Set(string name, JsonObject value) => Set(name, JsonValue.FromObject(value));
 
         public JsonValue ToValue() => JsonValue.FromObject(this);
+
+        public JsonObject Clone()
+        {
+            var copy = new JsonObject();
+            foreach (KeyValuePair<string, JsonValue> member in _members)
+            {
+                copy._members.Add(new KeyValuePair<string, JsonValue>(member.Key, member.Value.Clone()));
+            }
+
+            return copy;
+        }
 
         public string? GetString(string name) => this[name]?.AsString;
 

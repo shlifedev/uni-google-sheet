@@ -19,9 +19,14 @@ A rewrite, under a new name: UniGoogleSheets (UGS) is now HolySheet. Nothing fro
 - Loading: sequential by default, parallel on request, synchronous or asynchronous.
 - Reloading: `Watch` keeps tables current while the game or server runs; unchanged tables are shared between snapshots.
 - Tools: an editor window, a `holysheet` command line with the same behaviour, and `holysheet diff` for patch planning.
-- Profiles: a profile is a named list of sources. `holysheet.json` can define profiles (`profiles`) and a default
-  (`profile`); each checkout can pick one or add its own in `.holysheet/local/profiles.json`, which git ignores.
-  `holysheet profile` lists, uses, adds and removes them; `--profile` and `HOLYSHEET_PROFILE` pick one for a run.
+- Profiles: a profile is a named set of settings, as in Addressables: any of `sources`, `output`, `codegen`, `sheet`,
+  `csv`, `signing` and `build`. A section a profile has replaces that whole section of the top level; a section it
+  leaves out is read from there. The top level is the profile `Default`, a name no other profile may take.
+  `holysheet.json` can define profiles (`profiles`) and a default (`profile`); each checkout can pick one or add its own
+  in `.holysheet/local/profiles.json`, which git ignores.
+  `holysheet profile` lists, uses, adds and removes them; `--profile` and `HOLYSHEET_PROFILE` pick one for a run, and
+  `build`, `check`, `watch`, `push` and `verify` read all of its settings. A partial build refuses to run after a build
+  under another profile instead of mixing the sheets of both.
   The Unity window and the desktop app do the same without a terminal: a `Profiles` section in Settings creates,
   edits and removes profiles, and a dropdown next to the page tabs picks the one builds read.
 - Push: `holysheet push` writes snapshot CSV edits back into Google Sheets. Per tab it compares the last sync, the

@@ -209,11 +209,53 @@ namespace HolySheet.Core.Config
         {
             LocalProfiles local = LocalProfiles.Load(BaseDirectory);
             ProfileChoice choice = ProfileSelection.Choose(this, local, requested, diagnostics);
-            var copy = (HolySheetConfig)MemberwiseClone();
-            copy.Sources = choice.Sources.ToList();
+            HolySheetConfig copy = choice.Settings;
+            if (choice.Name == null)
+            {
+                copy = (HolySheetConfig)MemberwiseClone();
+                copy.Sources = Sources.ToList();
+            }
+
             copy.ActiveProfile = choice.Name;
             copy.ActiveProfileIsLocal = choice.IsLocal;
             return copy;
+        }
+
+        public void CopySettingsFrom(HolySheetConfig settings)
+        {
+            Sources = settings.Sources;
+            Output = settings.Output;
+            Codegen = settings.Codegen;
+            Sheet = settings.Sheet;
+            CsvBackend = settings.CsvBackend;
+            Signing = settings.Signing;
+            BuildLabel = settings.BuildLabel;
+            ValidatorAssemblies.Clear();
+            ValidatorAssemblies.AddRange(settings.ValidatorAssemblies);
+            Parallel = settings.Parallel;
+            CacheDirectory = settings.CacheDirectory;
+        }
+
+        public HolySheetConfig ForProfile(ProfileConfig profile)
+        {
+            JsonObject root = ToSections();
+            foreach (string section in ProfileConfig.SectionNames)
+            {
+                if (profile.Sections[section] is not { Kind: not JsonKind.Null } value)
+                {
+                    continue;
+                }
+
+                bool isSources = section == ProfileConfig.SourcesSection;
+                if (isSources ? value.AsArray == null : value.AsObject == null)
+                {
+                    throw new JsonFormatException($"\"{section}\" must be {(isSources ? "an array" : "an object")}");
+                }
+
+                root.Set(section, value);
+            }
+
+            return Parse(root.ToValue().ToJson(false), BaseDirectory);
         }
 
         public static HolySheetConfig LoadForRun(string path, string? requested, DiagnosticBag diagnostics) =>
@@ -261,9 +303,7 @@ namespace HolySheet.Core.Config
                 foreach (KeyValuePair<string, JsonValue> member in profiles.Members)
                 {
                     JsonObject profile = member.Value.AsObject ?? throw new JsonFormatException($"the profile \"{member.Key}\" must be an object like {{ \"sources\": [] }}");
-                    var parsed = new ProfileConfig();
-                    parsed.Sources.AddRange(ParseSources(profile.GetArray("sources")));
-                    config.Profiles[member.Key] = parsed;
+                    config.Profiles[member.Key] = new ProfileConfig(profile);
                 }
             }
 
@@ -450,26 +490,10 @@ namespace HolySheet.Core.Config
             return JsonValue.Array(list);
         }
 
-        public string ToJson()
+        public JsonObject ToSections(bool keepEmptySigning = false)
         {
             JsonObject root = JsonValue.Object();
-            root.Set("sources", SourcesToJson(Sources));
-            if (DefaultProfile != null)
-            {
-                root.Set("profile", DefaultProfile);
-            }
-
-            if (Profiles.Count > 0)
-            {
-                JsonObject profiles = JsonValue.Object();
-                foreach (KeyValuePair<string, ProfileConfig> profile in Profiles)
-                {
-                    profiles.Set(profile.Key, JsonValue.Object().Set("sources", SourcesToJson(profile.Value.Sources)));
-                }
-
-                root.Set("profiles", profiles);
-            }
-
+            root.Set(ProfileConfig.SourcesSection, SourcesToJson(Sources));
             JsonObject output = JsonValue.Object().Set("code", Output.Code).Set("data", Output.Data);
             SetIfPresent(output, "csv", Output.Csv);
             output.Set("schema", Output.Schema);
@@ -483,7 +507,7 @@ namespace HolySheet.Core.Config
             root.Set("sheet", JsonValue.Object().Set("header", JsonValue.Array(Sheet.Header)).Set("arraySeparator", Sheet.ArraySeparator.ToString()));
             root.Set("csv", JsonValue.Object().Set("backend", CsvBackend));
 
-            if (Signing.PublicKey != null || Signing.PrivateKeyFile != null || Signing.PrivateKeyEnv != null)
+            if (keepEmptySigning || Signing.PublicKey != null || Signing.PrivateKeyFile != null || Signing.PrivateKeyEnv != null)
             {
                 JsonObject signing = JsonValue.Object();
                 SetIfPresent(signing, "publicKey", Signing.PublicKey);
@@ -502,6 +526,40 @@ namespace HolySheet.Core.Config
             if (ValidatorAssemblies.Count > 0)
                 build.Set("validators", JsonValue.Array(ValidatorAssemblies));
             root.Set("build", build);
+            return root;
+        }
+
+        public string ToSettingsJson() => ToSections().ToValue().ToJson();
+
+        public string ToJson()
+        {
+            JsonObject sections = ToSections();
+            JsonObject root = JsonValue.Object();
+            root.Set(ProfileConfig.SourcesSection, sections[ProfileConfig.SourcesSection]!);
+            if (DefaultProfile != null)
+            {
+                root.Set("profile", DefaultProfile);
+            }
+
+            if (Profiles.Count > 0)
+            {
+                JsonObject profiles = JsonValue.Object();
+                foreach (KeyValuePair<string, ProfileConfig> profile in Profiles)
+                {
+                    profiles.Set(profile.Key, profile.Value.Sections.ToValue());
+                }
+
+                root.Set("profiles", profiles);
+            }
+
+            foreach (KeyValuePair<string, JsonValue> section in sections.Members)
+            {
+                if (section.Key != ProfileConfig.SourcesSection)
+                {
+                    root.Set(section.Key, section.Value);
+                }
+            }
+
             return root.ToValue().ToJson();
         }
 
@@ -509,7 +567,7 @@ namespace HolySheet.Core.Config
         {
             if (ActiveProfile != null)
             {
-                throw new InvalidOperationException("A config made for a run holds a profile's sources and must not be saved. Save the config that was loaded.");
+                throw new InvalidOperationException("A config made for a run holds a profile's settings and must not be saved. Save the config that was loaded.");
             }
 
             File.WriteAllText(path, ToJson());
@@ -571,7 +629,16 @@ namespace HolySheet.Core.Config
                     diagnostics.AddError(location, $"The profile name '{profile.Key}' is not valid.", ProfileSelection.NameRule);
                 }
 
-                if (profile.Value.Sources.Count == 0)
+                if (ProfileSelection.IsReserved(profile.Key))
+                {
+                    diagnostics.AddError(location, $"The profile name '{profile.Key}' is reserved: the top level of holysheet.json is the Default profile.", "Rename the profile.");
+                }
+
+                if (ProfileSelection.Read(this, profile.Key, profile.Value, out string? unreadable) is not { } settings)
+                {
+                    diagnostics.AddError(location, unreadable!, ProfileSelection.UnreadableHint);
+                }
+                else if (settings.Sources.Count == 0)
                 {
                     diagnostics.AddError(location, $"The profile '{profile.Key}' has no source.", "Add an entry to the profile's \"sources\", or remove the profile.");
                 }

@@ -4,7 +4,7 @@ using HolySheet.Core.Config;
 namespace HolySheet.Tests;
 
 [Collection("console")]
-public class ProfileTests
+public partial class ProfileTests
 {
     private static (int ExitCode, string Output, string Error) Run(string directory, params string[] args)
     {
@@ -33,12 +33,9 @@ public class ProfileTests
 
     private static SourceConfig Folder(string id) => new() { Type = SourceType.GoogleFolder, FolderId = id, Snapshot = "snap", Auth = { Type = GoogleAuthType.ApiKey, ApiKeyEnv = "KEY" } };
 
-    private static ProfileConfig Profile(params SourceConfig[] sources)
-    {
-        var profile = new ProfileConfig();
-        profile.Sources.AddRange(sources);
-        return profile;
-    }
+    private static ProfileConfig Profile(params SourceConfig[] sources) => ProfileConfig.FromSources(sources);
+
+    private static List<SourceConfig> SourcesOf(HolySheetConfig config, ProfileConfig profile) => config.ForProfile(profile).Sources;
 
     private static string WriteTwoSheetFolders(string directory)
     {
@@ -82,8 +79,8 @@ public class ProfileTests
         HolySheetConfig parsed = HolySheetConfig.Parse(json, config.BaseDirectory);
         Assert.Equal("Dev", parsed.DefaultProfile);
         Assert.Equal(["Dev", "Local"], parsed.Profiles.Keys);
-        Assert.Equal("DEV", parsed.Profiles["Dev"].Sources[0].FolderId);
-        Assert.Equal(["Sheets", "More"], parsed.Profiles["Local"].Sources.Select(source => source.Path));
+        Assert.Equal("DEV", SourcesOf(parsed, parsed.Profiles["Dev"])[0].FolderId);
+        Assert.Equal(["Sheets", "More"], SourcesOf(parsed, parsed.Profiles["Local"]).Select(source => source.Path));
         Assert.Equal(json, parsed.ToJson());
     }
 
@@ -134,7 +131,7 @@ public class ProfileTests
         choice = Choose(config, new LocalProfiles(), null, null);
         Assert.Null(choice.Name);
         Assert.Equal(ProfileSelectedBy.None, choice.SelectedBy);
-        Assert.Equal("Top", choice.Sources[0].Path);
+        Assert.Equal("Top", choice.Settings.Sources[0].Path);
     }
 
     [Fact]
@@ -147,7 +144,7 @@ public class ProfileTests
 
         ProfileChoice choice = ProfileSelection.Choose(config, local, "Dev", null, new DiagnosticBag());
         Assert.True(choice.IsLocal);
-        Assert.Equal("Mine", choice.Sources[0].Path);
+        Assert.Equal("Mine", choice.Settings.Sources[0].Path);
     }
 
     [Fact]
@@ -195,7 +192,7 @@ public class ProfileTests
 
         HolySheetConfig saved = HolySheetConfig.Load(path);
         Assert.Equal("SheetsA", Assert.Single(saved.Sources).Path);
-        Assert.Equal("SheetsB", saved.Profiles["Prod"].Sources[0].Path);
+        Assert.Equal("SheetsB", SourcesOf(saved, saved.Profiles["Prod"])[0].Path);
         Assert.Throws<InvalidOperationException>(() => run.Save(path));
     }
 
@@ -314,7 +311,7 @@ public class ProfileTests
     }
 
     private static string Snapshot(HolySheetConfig config, LocalProfiles local) =>
-        config.ToJson() + "|" + local.Selected + "|" + string.Join(",", local.Profiles.Select(item => item.Key + "=" + string.Join("+", item.Value.Sources.Select(source => source.Path))));
+        config.ToJson() + "|" + local.Selected + "|" + string.Join(",", local.Profiles.Select(item => item.Key + "=" + item.Value.Sections.ToValue().ToJson(false)));
 
     [Fact]
     public void List_reports_the_active_profile_and_who_selected_it()
@@ -368,8 +365,8 @@ public class ProfileTests
 
         Assert.Equal(["Dev", "Mine", "Prod"], listing.Entries.Select(entry => entry.Name));
         Assert.Equal([true, true, false], listing.Entries.Select(entry => entry.IsLocal));
-        Assert.Equal("MineDev", listing.Entries[0].Profile.Sources[0].Path);
-        Assert.Equal("TrackedProd", listing.Entries[2].Profile.Sources[0].Path);
+        Assert.Equal("MineDev", listing.Entries[0].Settings!.Sources[0].Path);
+        Assert.Equal("TrackedProd", listing.Entries[2].Settings!.Sources[0].Path);
     }
 
     [Fact]
@@ -414,14 +411,14 @@ public class ProfileTests
         List<SourceConfig> sources = new() { Csv("A"), Csv("B") };
         var diagnostics = new DiagnosticBag();
 
-        Assert.True(ProfileEdits.Add(config, local, "New-1.x", isLocal, sources, diagnostics));
+        Assert.True(ProfileEdits.Add(config, local, "New-1.x", isLocal, ProfileConfig.FromSources(sources), diagnostics));
 
         ProfileConfig added = isLocal ? local.Profiles["New-1.x"] : config.Profiles["New-1.x"];
         Assert.False(isLocal ? config.Profiles.ContainsKey("New-1.x") : local.Profiles.ContainsKey("New-1.x"));
-        Assert.Equal(["A", "B"], added.Sources.Select(source => source.Path));
-        Assert.NotSame(sources[0], added.Sources[0]);
+        Assert.Equal(["A", "B"], SourcesOf(config, added).Select(source => source.Path));
+        Assert.NotSame(sources[0], SourcesOf(config, added)[0]);
         sources[0].Path = "Changed";
-        Assert.Equal("A", added.Sources[0].Path);
+        Assert.Equal("A", SourcesOf(config, added)[0].Path);
         Assert.False(diagnostics.HasErrors);
     }
 
@@ -437,7 +434,7 @@ public class ProfileTests
         string before = Snapshot(config, local);
         var diagnostics = new DiagnosticBag();
 
-        Assert.False(ProfileEdits.Add(config, local, name, true, new[] { Csv("A") }, diagnostics));
+        Assert.False(ProfileEdits.Add(config, local, name, true, Profile(Csv("A")), diagnostics));
 
         Diagnostic error = Assert.Single(diagnostics.Items);
         Assert.Equal(Severity.Error, error.Severity);

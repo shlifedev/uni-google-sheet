@@ -25,12 +25,12 @@ public static class KeyPairWriter
         return publicKey;
     }
 
-    public static string CreateForConfig(HolySheetConfig config)
+    public static string CreateForConfig(HolySheetConfig config, string fileName = DefaultFileName)
     {
-        string path = Path.Combine(config.BaseDirectory, DefaultFileName);
+        string path = Path.Combine(config.BaseDirectory, fileName);
         string publicKey = Create(path);
         config.Signing.PublicKey = publicKey;
-        config.Signing.PrivateKeyFile = DefaultFileName;
+        config.Signing.PrivateKeyFile = fileName;
         return path;
     }
 

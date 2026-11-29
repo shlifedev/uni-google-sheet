@@ -5,7 +5,33 @@ sidebar:
   order: 3.1
 ---
 
-프로필은 이름을 붙인 소스 목록입니다. 프로필을 고르면 빌드는 `holysheet.json`의 맨 위 `sources` 대신 그 프로필의 소스를 읽습니다. 같은 저장소를 두 곳에 체크아웃하면(예: `git worktree`) 두 체크아웃은 `holysheet.json` 하나를 같이 씁니다. 그래도 체크아웃마다 다른 프로필을 고를 수 있으므로, 서로 다른 스프레드시트를 읽을 수 있습니다.
+프로필은 이름을 붙인 설정 묶음입니다. Addressables의 프로필이 변수마다 값을 가지는 것과 같습니다. 프로필을 고르면 빌드는 `holysheet.json`의 맨 위 설정 대신 그 프로필의 설정을 읽습니다. 같은 저장소를 두 곳에 체크아웃하면(예: `git worktree`) 두 체크아웃은 `holysheet.json` 하나를 같이 씁니다. 그래도 체크아웃마다 다른 프로필을 고를 수 있으므로, 서로 다른 스프레드시트를 읽고 서로 다른 폴더에 쓸 수 있습니다.
+
+## 프로필이 담는 설정
+
+- `holysheet.json`의 맨 위가 `Default` 프로필입니다. 다른 프로필에는 `Default`라는 이름을 쓸 수 없습니다(대소문자 구분 없음).
+- 프로필은 맨 위와 같은 섹션 이름(`sources`, `output`, `codegen`, `sheet`, `csv`, `signing`, `build`)을 원하는 만큼 가집니다.
+- 프로필이 가진 섹션은 맨 위의 같은 섹션을 **통째로** 대신합니다. 항목 하나씩 합치지 않습니다.
+- 프로필이 가지지 않은 섹션은 맨 위 값을 그대로 읽습니다.
+- 저장해도 아무도 고치지 않은 프로필에는 섹션이 늘지 않습니다.
+
+예를 들어 `Dev` 프로필이 소스와 출력 폴더를 바꾸고, 나머지는 맨 위를 따르게 하려면 이렇게 적습니다.
+
+```jsonc title="holysheet.json"
+{
+  "sources": [ { "type": "csv", "path": "Sheets/Live" } ],
+  "output":  { "code": "Assets/Game/Tables", "data": "Assets/StreamingAssets/Tables", "schema": false },
+  "codegen": { "namespace": "Game.Data" },
+  "profiles": {
+    "Dev": {
+      "sources": [ { "type": "csv", "path": "Sheets/Dev" } ],
+      "output":  { "code": "Assets/Dev/Tables", "data": "Assets/StreamingAssets/DevTables" }
+    }
+  }
+}
+```
+
+`Dev`를 고르고 빌드하면 `Sheets/Dev`를 읽어 `Assets/Dev/Tables`와 `Assets/StreamingAssets/DevTables`에 쓰고, 네임스페이스는 맨 위의 `Game.Data`를 씁니다. `Dev`의 `output`에는 `schema`가 없으므로 `schema`는 맨 위의 `false`가 아니라 기본값 `true`입니다. 맨 위 `Assets/Game/Tables`와 `Assets/StreamingAssets/Tables`는 건드리지 않습니다.
 
 ## 이런 때 씁니다
 
@@ -46,7 +72,7 @@ Drive 폴더 소스라면 폴더 안의 파일을 새 폴더에 복사하고 `--
 | --- | --- |
 | `holysheet profile` | 프로필 목록을 보여 줍니다. [지금 읽는 프로필 확인하기](#지금-읽는-프로필-확인하기) |
 | `holysheet profile use <이름>` | 이 체크아웃에서 그 프로필을 읽습니다. |
-| `holysheet profile use --none` | 이 체크아웃에서 맨 위 `sources`를 읽습니다. `holysheet.json`에 기본 프로필이 있어도 마찬가지입니다. |
+| `holysheet profile use --none` | 이 체크아웃에서 맨 위 설정을 읽습니다. `holysheet.json`에 기본 프로필이 있어도 마찬가지입니다. |
 | `holysheet profile add <이름> --spreadsheet <id 또는 URL>` | 로컬 프로필을 만듭니다. 지금 읽는 소스를 복사하고 `google` 소스의 `spreadsheetId`만 바꿉니다. |
 | `holysheet profile add <이름> --folder <id 또는 URL>` | 로컬 프로필을 만듭니다. 지금 읽는 소스를 복사하고 `googleFolder` 소스의 `folderId`만 바꿉니다. |
 | `holysheet profile remove <이름>` | 로컬 프로필을 지웁니다. 이 체크아웃이 고른 프로필이었다면 선택도 함께 지워집니다. |
@@ -55,6 +81,7 @@ Drive 폴더 소스라면 폴더 안의 파일을 새 폴더에 복사하고 `--
 
 - 지금 읽는 소스는 고른 프로필이 있으면 그 프로필의 소스이고, 없으면 맨 위 `sources`입니다. 다른 프로필에서 시작하려면 `--profile <이름>`을 붙입니다.
 - `auth`, `snapshot`, `sheets` 같은 나머지 항목은 그대로 복사됩니다.
+- 만든 프로필에는 `sources`만 들어 있습니다. `output`을 비롯한 나머지 설정은 맨 위를 따릅니다.
 - 바꿀 종류의 소스가 정확히 하나일 때만 만듭니다. 없거나 여럿이면 다음처럼 멈춥니다. 이때는 `holysheet.json`에 프로필을 직접 적습니다.
 
   ```text wrap
@@ -75,7 +102,7 @@ Drive 폴더 소스라면 폴더 안의 파일을 새 폴더에 복사하고 `--
 | 2 | 환경 변수 `HOLYSHEET_PROFILE` | `HOLYSHEET_PROFILE=exp holysheet build` |
 | 3 | 이 체크아웃의 `.holysheet/local/profiles.json` | `holysheet profile use exp`가 적습니다. |
 | 4 | `holysheet.json`의 `profile` | 팀의 기본 프로필 |
-| 5 | 정한 곳이 없음 | 맨 위 `sources`를 읽습니다. |
+| 5 | 정한 곳이 없음 | 맨 위 설정을 읽습니다. |
 
 - 이름은 로컬 프로필에서 먼저 찾고, 없으면 `holysheet.json`의 프로필에서 찾습니다. 같은 이름이 양쪽에 있으면 로컬 프로필을 읽습니다.
 - 없는 이름이면 빌드하지 않고 있는 이름을 알려 줍니다.
@@ -86,6 +113,14 @@ Drive 폴더 소스라면 폴더 안의 파일을 새 폴더에 복사하고 `--
 
 - HolySheet 창과 데스크톱 앱에는 `--profile`이 없으므로 2번부터 따릅니다. 프로필이 하나라도 있으면 페이지 탭 바로 옆에 드롭다운이 생기고, 지금 읽는 프로필 이름(없으면 **기본 소스**)을 보여 줍니다. `HOLYSHEET_PROFILE`이 프로필을 정하면 드롭다운에서 고를 수 없습니다.
 - **설정 → 소스**는 어떤 프로필을 읽든 맨 위 `sources`를 보여 주고 저장합니다.
+
+- 읽을 수 없는 섹션(없는 소스 종류, 모양이 틀린 섹션)이 있는 프로필을 고르면 그 프로필의 이름을 알리며 멈춥니다. 프로필을 고르지 않은 실행도 소스가 없는 프로필처럼 오류로 알리고, 다른 프로필을 고른 실행은 영향을 받지 않습니다.
+
+  ```text wrap
+  error: The profile 'exp' cannot be read: source type "nonsense" is not one of "xlsx", "csv", "google", "googleFolder" Fix the profile's sections in holysheet.json or .holysheet/local/profiles.json, or remove the profile.
+  ```
+
+- `holysheet build --only`는 다시 읽지 않는 시트를 마지막 빌드에서 가져옵니다. 그래서 다른 프로필로 빌드한 직후에는 `The last build on this machine used a different profile.`라고 멈춥니다. 전체 빌드를 한 번 한 뒤에 부분 빌드를 합니다.
 
 ## 지금 읽는 프로필 확인하기
 
@@ -103,7 +138,7 @@ $ holysheet profile
 
 ## 팀이 함께 쓰는 프로필
 
-`holysheet.json`에 적은 프로필은 저장소를 받은 모든 사람이 고를 수 있습니다. 프로필 하나는 소스 목록 전체이므로 `auth`와 `snapshot`도 다시 적습니다.
+`holysheet.json`에 적은 프로필은 저장소를 받은 모든 사람이 고를 수 있습니다. 프로필의 `sources`는 소스 목록 전체를 대신하므로 `auth`와 `snapshot`도 다시 적습니다.
 
 ```jsonc title="holysheet.json"
 {
@@ -133,8 +168,8 @@ $ holysheet profile
 
 이 설정에서 아무 프로필도 고르지 않은 체크아웃은 기본 프로필 `Dev`를 읽습니다. 맨 위 `sources`의 실제 시트를 읽으려면 `holysheet profile use --none`을 실행합니다.
 
-- 프로필 이름에는 글자, 숫자, `-`, `_`, `.`만 씁니다.
-- 프로필마다 소스가 하나 이상 있어야 합니다.
+- 프로필 이름에는 글자, 숫자, `-`, `_`, `.`만 씁니다. `Default`는 맨 위 설정의 이름이라 쓸 수 없습니다.
+- 프로필이 읽는 설정에 소스가 하나 이상 있어야 합니다. `sources`를 적지 않으면 맨 위 `sources`를 읽고, `"sources": []`이면 소스가 없어 빌드가 멈춥니다.
 - 설정 페이지의 **프로필** 섹션에서 만들고 고치고 지울 수 있습니다. 직접 `holysheet.json`을 고쳐도 됩니다. 설정 페이지에서 다른 항목을 저장해도 프로필은 그대로 남습니다.
 
 ## 창과 앱에서 프로필 다루기

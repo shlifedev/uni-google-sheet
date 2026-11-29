@@ -360,13 +360,16 @@ namespace HolySheet.Core
             string directory = config.Resolve(config.CacheDirectory);
             try
             {
-                SheetCache.Save(directory, result.Workbooks, result.Output!.ManifestText);
+                SheetCache.Save(directory, result.Workbooks, result.Output!.ManifestText, ProfileKey(config));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 SheetCache.Delete(directory);
             }
         }
+
+        private static string ProfileKey(HolySheetConfig config) =>
+            config.ActiveProfile == null ? "" : (config.ActiveProfileIsLocal ? "local:" : "config:") + config.ActiveProfile;
 
         private static SheetCache? LoadCacheForPartialBuild(HolySheetConfig config, DiagnosticBag diagnostics)
         {
@@ -375,6 +378,13 @@ namespace HolySheet.Core
             {
                 diagnostics.AddError("partial build", "There is no sheet cache from an earlier build on this machine.",
                     "Run a full build once. A partial build reads the selected sheets and takes the others from that build.");
+                return null;
+            }
+
+            if (cache.Profile != ProfileKey(config))
+            {
+                diagnostics.AddError("partial build", "The last build on this machine used a different profile.",
+                    "Run a full build. A partial build now would mix sheets from both profiles.");
                 return null;
             }
 

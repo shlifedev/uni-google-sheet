@@ -305,8 +305,8 @@ about 0.5 s.
       "auth": { "type": "apiKey", "apiKeyEnv": "HOLYSHEET_GOOGLE_KEY" },
       "snapshot": "Sheets/DriveSnapshot" }
   ],
-  "profile":  null,                                                          // the profile builds read by default; null reads "sources"
-  "profiles": { "Dev": { "sources": [ … ] } },                               // named source lists, see Profiles
+  "profile":  null,                                                          // the profile builds read by default; null reads the top-level settings
+  "profiles": { "Dev": { "sources": [ … ], "output": { … } } },              // named sets of settings, see Profiles
   "output":  { "code": "Assets/Game/Generated/Tables", "data": "Assets/StreamingAssets/Tables", "csv": null, "schema": true },
   "codegen": { "namespace": "Game.Data", "tablesClass": "GameTables", "serializer": "memorypack" },
   "sheet":   { "header": ["type", "name", "comment"], "arraySeparator": "," },
@@ -382,9 +382,28 @@ account key is signed and exchanged for a token by HolySheet. The `holysheet` CL
 
 ## Profiles
 
-A profile is a named list of sources. While a profile is active, builds read its sources instead of the top-level
-`sources`. Two checkouts of one repository (for example two `git worktree`s) share one `holysheet.json` and can still
-read different spreadsheets: each picks its own profile.
+A profile is a named set of settings, the way an Addressables profile holds a value for every variable. While a profile
+is active, builds read its settings instead of the top-level ones. Two checkouts of one repository (for example two
+`git worktree`s) share one `holysheet.json` and can still read different spreadsheets and write to different folders:
+each picks its own profile.
+
+- The top level of `holysheet.json` is the profile `Default`. No other profile may be called `Default`, in any case.
+- A profile is an object with any of the sections the top level has: `sources`, `output`, `codegen`, `sheet`, `csv`,
+  `signing`, `build`.
+- A section a profile has replaces that whole section of the top level, never field by field: `"output": { "code": "X" }`
+  leaves `data` at its built-in default, not at the top level's value.
+- A section a profile leaves out is read from the top level. A profile that holds only `sources` keeps following the
+  top level's output, so a hand-written profile for a second checkout stays short.
+- Saving never adds a section to a profile nobody edited.
+
+```jsonc
+"profiles": {
+  "Dev": {
+    "sources": [ { "type": "csv", "path": "Sheets/Dev" } ],
+    "output":  { "code": "Assets/Dev/Tables", "data": "Assets/StreamingAssets/DevTables" }
+  }
+}
+```
 
 | Where | Holds | In git |
 |---|---|---|
@@ -393,11 +412,11 @@ read different spreadsheets: each picks its own profile.
 
 A run takes the first of these that is set:
 
-1. `--profile <name>` (`build`, `check`, `watch`, `push`, `profile`)
+1. `--profile <name>` (`build`, `check`, `watch`, `push`, `verify`, `profile`)
 2. the environment variable `HOLYSHEET_PROFILE`
 3. `profile` in `.holysheet/local/profiles.json`, which `holysheet profile use` writes
 4. `profile` in `holysheet.json`
-5. nothing: the top-level `sources`
+5. nothing: the top-level settings
 
 A name is looked up in the local profiles first, then in `holysheet.json`. An unknown name stops the run and lists the
 names that exist. `build`, `check`, `watch` and `push` print `profile: <name> (local)` or `profile: <name> (config)`,
@@ -411,15 +430,16 @@ to the local file; `HOLYSHEET_PROFILE` locks it.
 ```
 holysheet profile                                       list the profiles; * marks the active one and says why
 holysheet profile use <name>                            read this profile in this checkout
-holysheet profile use --none                            read the top-level sources, even when holysheet.json names a default
+holysheet profile use --none                            read the top-level settings, even when holysheet.json names a default
 holysheet profile add <name> --folder <id or url>       new local profile: the active sources, with the googleFolder source's folder replaced
 holysheet profile add <name> --spreadsheet <id or url>  the same, replacing the google source's spreadsheet
 holysheet profile remove <name>                         delete a local profile; if it was selected, the selection goes too
 ```
 
-`profile add` copies everything else (`auth`, `snapshot`, `sheets`) and does not select the new profile. It needs
-exactly one source of the matching kind among the active sources. Otherwise write the profile into `holysheet.json`.
-There a profile is a complete source list, so `auth` and `snapshot` repeat:
+`profile add` copies everything else (`auth`, `snapshot`, `sheets`) and does not select the new profile. The new profile
+holds only `sources`, so every other setting follows the top level. `profile add` needs exactly one source of the
+matching kind among the active sources. Otherwise write the profile into `holysheet.json`. A profile's `sources` is a
+complete source list, so `auth` and `snapshot` repeat:
 
 ```jsonc
 "profile": "Dev",
@@ -428,9 +448,15 @@ There a profile is a complete source list, so `auth` and `snapshot` repeat:
 }
 ```
 
-Profile names use letters, digits, `-`, `_` and `.`, and each profile needs at least one source. The `Sources`
-section of Settings always shows the top-level `sources`; each profile is edited in its own block under `Profiles`.
-A new profile there starts as a copy of `Sources`.
+Profile names use letters, digits, `-`, `_` and `.`. The settings a profile ends up with need at least one source: a
+profile that leaves `sources` out reads the top-level sources, one with `"sources": []` has none and stops the build.
+A profile whose sections cannot be read (an unknown source type, a section of the wrong shape) stops a run that picks it
+and names the profile. A run that picks no profile reports it too, as it does a profile with no source; a run that picks
+another profile does not. `build --only` takes the sheets it does not read again from the
+last build, so it refuses to run after a build under another profile: run a full build first.
+
+The `Sources` section of Settings always shows the top-level `sources`; each profile is edited in its own block under
+`Profiles`. A new profile there starts as a copy of `Sources`.
 
 A service account cannot copy a spreadsheet that lives in a personal Drive: Google answers "Service Accounts do not
 have storage quota". Make the copy as a person in Drive (or with another tool), share it with the service account, and
@@ -578,14 +604,14 @@ holysheet build --only Item.xlsx        partial build: read only these again (se
 holysheet check                         read and validate only
 holysheet watch [--interval 30]         build on every change (Google sources are polled)
 holysheet push [--dry-run] [--force]    write snapshot edits back into Google Sheets (see Push)
-holysheet profile [use|add|remove]      list or choose the sources this checkout reads (see Profiles)
+holysheet profile [use|add|remove]      list or choose the settings this checkout reads (see Profiles)
 holysheet diff <old> <new> [--json]     what changed between two manifests
 holysheet verify <dataDir>              hashes and signature of a data folder
 holysheet keygen [--write-config]       create a signing key pair
 holysheet info                          runtime, CSV backends, serializers
 ```
 
-`--profile <name>` makes `build`, `check`, `watch` and `push` read that profile's sources. `--discard-local` lets an
+`--profile <name>` makes `build`, `check`, `watch`, `push` and `verify` read that profile's settings. `--discard-local` lets an
 online `build`, `check` or `watch` replace snapshot edits that were not pushed.
 
 `--json` gives machine-readable output on every command. Exit codes: `0` success, `1` sheet errors, failed

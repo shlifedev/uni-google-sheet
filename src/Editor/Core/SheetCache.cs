@@ -17,15 +17,18 @@ namespace HolySheet.Core
         private const string HeaderWithPreviews = "holysheet-sheet-cache 3";
         private static readonly UTF8Encoding Utf8 = new(false);
 
-        private SheetCache(IReadOnlyList<Workbook> workbooks, string manifestHash)
+        private SheetCache(IReadOnlyList<Workbook> workbooks, string manifestHash, string profile)
         {
             Workbooks = workbooks;
             ManifestHash = manifestHash;
+            Profile = profile;
         }
 
         public IReadOnlyList<Workbook> Workbooks { get; }
 
         public string ManifestHash { get; }
+
+        public string Profile { get; }
 
         public static string HashManifest(string manifestText) => SchemaHasher.Sha256Hex(Utf8.GetBytes(manifestText));
 
@@ -48,11 +51,13 @@ namespace HolySheet.Core
                 }
 
                 string manifestHash = lines[1].Substring("manifest ".Length);
+                bool hasProfile = lines.Length > 2 && lines[2].StartsWith("profile ", StringComparison.Ordinal);
+                string profile = hasProfile ? lines[2].Substring("profile ".Length) : "";
                 var workbooks = new List<Workbook>();
                 string? workbookName = null;
                 WorkbookOrigin? origin = null;
                 var sheets = new List<Sheet>();
-                foreach (string line in lines.Skip(2))
+                foreach (string line in lines.Skip(hasProfile ? 3 : 2))
                 {
                     if (line.Length == 0)
                     {
@@ -90,7 +95,7 @@ namespace HolySheet.Core
                     workbooks.Add(new Workbook(workbookName, sheets, origin));
                 }
 
-                return new SheetCache(workbooks, manifestHash);
+                return new SheetCache(workbooks, manifestHash, profile);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -129,7 +134,7 @@ namespace HolySheet.Core
             }
         }
 
-        public static void Save(string directory, IReadOnlyList<Workbook> workbooks, string manifestText)
+        public static void Save(string directory, IReadOnlyList<Workbook> workbooks, string manifestText, string profile = "")
         {
             Directory.CreateDirectory(directory);
             string ignore = Path.Combine(directory, ".gitignore");
@@ -140,6 +145,11 @@ namespace HolySheet.Core
 
             var index = new StringBuilder();
             index.Append(Header).Append('\n').Append("manifest ").Append(HashManifest(manifestText)).Append('\n');
+            if (profile.Length > 0)
+            {
+                index.Append("profile ").Append(profile).Append('\n');
+            }
+
             var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { IndexFileName, ".gitignore" };
             foreach (Workbook workbook in workbooks)
             {

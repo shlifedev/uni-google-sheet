@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using HolySheet.Desktop.Host;
 
@@ -44,13 +45,36 @@ public sealed class DesktopHostTests : IDisposable
 
     private string LocalProfilesPath => _temp.Combine(".holysheet", "local", "profiles.json");
 
+    private string ConfigPath => _temp.Combine("holysheet.json");
+
     private static JsonObject Profiles(JsonObject state) => state["profiles"]!.AsObject();
 
-    private static JsonObject Item(JsonObject state, string name) =>
-        Profiles(state)["items"]!.AsArray().Select(item => item!.AsObject()).Single(item => item["name"]!.GetValue<string>() == name);
+    private static IEnumerable<JsonObject> Items(JsonObject state) => Profiles(state)["items"]!.AsArray().Select(item => item!.AsObject());
+
+    private static JsonObject Item(JsonObject state, string? name) => Items(state).Single(item => item["name"]?.GetValue<string>() == name);
+
+    private static string[] Names(JsonObject state) => Items(state).Skip(1).Select(item => item["name"]!.GetValue<string>()).ToArray();
+
+    private static readonly string[] SectionKeys = ["sources", "output", "codegen", "sheet", "csv", "signing", "build"];
+
+    private static string[] KeysOf(string json, string profile, bool local = false)
+    {
+        JsonObject root = JsonNode.Parse(json)!.AsObject();
+        return root["profiles"]![profile]!.AsObject().Select(member => member.Key).ToArray();
+    }
+
+    private Task<JsonObject> SaveProfile(string? name, JsonObject config) =>
+        Call("profile.save", new JsonObject { ["name"] = name, ["config"] = config.DeepClone() });
+
+    private void EditConfigFile(Action<JsonObject> edit)
+    {
+        JsonObject root = JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject();
+        edit(root);
+        File.WriteAllText(ConfigPath, root.ToJsonString());
+    }
 
     [Fact]
-    public async Task A_project_without_profiles_reports_an_empty_profile_list_and_no_local_file()
+    public async Task A_project_without_profiles_lists_only_Default_and_writes_no_local_file()
     {
         JsonObject state = await InitSample();
 
@@ -58,69 +82,123 @@ public sealed class DesktopHostTests : IDisposable
         Assert.Null(profiles["active"]);
         Assert.Equal("none", profiles["selectedBy"]!.GetValue<string>());
         Assert.Null(profiles["error"]);
-        Assert.Empty(profiles["items"]!.AsArray());
+        JsonObject standard = Assert.Single(profiles["items"]!.AsArray())!.AsObject();
+        Assert.Null(standard["name"]);
+        Assert.False(standard["local"]!.GetValue<bool>());
+        Assert.Null(standard["error"]);
         Assert.False(File.Exists(LocalProfilesPath));
     }
 
     [Fact]
-    public async Task profile_add_starts_a_copy_of_the_top_level_sources_in_the_asked_file()
+    public async Task Default_is_the_first_item_and_holds_the_top_level_settings_without_profile_keys()
+    {
+        JsonObject state = await InitSample();
+        await Call("profile.add", new JsonObject { ["name"] = "Dev", ["local"] = false });
+        state = await Call("project.state");
+
+        JsonObject standard = Items(state).First();
+        Assert.Null(standard["name"]);
+        Assert.Equal(["Dev"], Names(state));
+        JsonObject config = standard["config"]!.AsObject();
+        Assert.Equal(SectionKeys.Where(key => key != "signing"), config.Select(member => member.Key));
+        Assert.Equal(state["config"]!["output"]!.ToJsonString(), config["output"]!.ToJsonString());
+        Assert.Null(config["profile"]);
+        Assert.Null(config["profiles"]);
+        Assert.NotNull(state["config"]!["profiles"]);
+        Assert.True(standard["sources"]![0]!["exists"]!.GetValue<bool>());
+        Assert.False(standard["keyFileExists"]!.GetValue<bool>());
+        Assert.False(standard["keyIgnored"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task profile_add_copies_every_section_of_Default_into_the_asked_file()
     {
         JsonObject state = await InitSample();
         int top = state["config"]!["sources"]!.AsArray().Count;
 
         state = await Call("profile.add", new JsonObject { ["name"] = "Shared", ["local"] = false });
         Assert.False(File.Exists(LocalProfilesPath));
-        Assert.Contains("\"Shared\"", File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.Equal(SectionKeys, KeysOf(File.ReadAllText(ConfigPath), "Shared"));
         JsonObject shared = Item(state, "Shared");
         Assert.False(shared["local"]!.GetValue<bool>());
+        Assert.Null(shared["error"]);
+        Assert.Equal(top, shared["config"]!["sources"]!.AsArray().Count);
         Assert.Equal(top, shared["sources"]!.AsArray().Count);
-        Assert.Equal(top, shared["states"]!.AsArray().Count);
-        Assert.NotNull(shared["states"]![0]!["exists"]);
+        Assert.NotNull(shared["sources"]![0]!["exists"]);
+        Assert.Equal(Item(state, null)["config"]!.ToJsonString(), shared["config"]!.ToJsonString());
 
-        string configBefore = File.ReadAllText(_temp.Combine("holysheet.json"));
+        string configBefore = File.ReadAllText(ConfigPath);
         state = await Call("profile.add", new JsonObject { ["name"] = "Mine", ["local"] = true });
-        Assert.Equal(configBefore, File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.Equal(configBefore, File.ReadAllText(ConfigPath));
         Assert.Contains("\"Mine\"", File.ReadAllText(LocalProfilesPath));
+        Assert.Equal(SectionKeys, JsonNode.Parse(File.ReadAllText(LocalProfilesPath))!["profiles"]!["Mine"]!.AsObject().Select(member => member.Key));
         Assert.True(Item(state, "Mine")["local"]!.GetValue<bool>());
         Assert.True(File.Exists(_temp.Combine(".holysheet", "local", ".gitignore")));
-        Assert.Equal(["Mine", "Shared"], Profiles(state)["items"]!.AsArray().Select(item => item!["name"]!.GetValue<string>()));
+        Assert.Equal(["Mine", "Shared"], Names(state));
     }
 
     [Fact]
-    public async Task profile_add_rejects_a_bad_or_taken_name_with_the_engine_message_and_writes_nothing()
+    public async Task profile_add_from_a_profile_copies_that_profiles_whole_settings()
+    {
+        await InitSample();
+        EditConfigFile(root => root["profiles"] = new JsonObject
+        {
+            ["Sparse"] = new JsonObject { ["codegen"] = new JsonObject { ["namespace"] = "Sparse.Ns" } }
+        });
+        string configBefore = File.ReadAllText(ConfigPath);
+
+        JsonObject state = await Call("profile.add", new JsonObject { ["name"] = "Copy", ["local"] = true, ["from"] = "Sparse" });
+
+        Assert.Equal(configBefore, File.ReadAllText(ConfigPath));
+        Assert.Equal(SectionKeys, JsonNode.Parse(File.ReadAllText(LocalProfilesPath))!["profiles"]!["Copy"]!.AsObject().Select(member => member.Key));
+        JsonObject copy = Item(state, "Copy")["config"]!.AsObject();
+        Assert.Equal("Sparse.Ns", copy["codegen"]!["namespace"]!.GetValue<string>());
+        Assert.Equal(Item(state, null)["config"]!["output"]!.ToJsonString(), copy["output"]!.ToJsonString());
+        Assert.Equal(["sources", "codegen"], Item(state, "Sparse")["config"]!.AsObject().Select(member => member.Key).Where(key => key is "sources" or "codegen"));
+
+        RpcException missing = await Assert.ThrowsAsync<RpcException>(() => Call("profile.add", new JsonObject { ["name"] = "Other", ["local"] = true, ["from"] = "Nope" }));
+        Assert.Contains("'Nope' does not exist", missing.Message);
+        Assert.DoesNotContain("Other", File.ReadAllText(LocalProfilesPath));
+    }
+
+    [Fact]
+    public async Task profile_add_rejects_a_bad_taken_or_reserved_name_with_the_engine_message_and_writes_nothing()
     {
         await InitSample();
         await Call("profile.add", new JsonObject { ["name"] = "Dev", ["local"] = false });
-        string before = File.ReadAllText(_temp.Combine("holysheet.json"));
+        string before = File.ReadAllText(ConfigPath);
 
         RpcException duplicate = await Assert.ThrowsAsync<RpcException>(() => Call("profile.add", new JsonObject { ["name"] = "Dev", ["local"] = true }));
         Assert.Contains("'Dev' already exists", duplicate.Message);
         Assert.Contains("Pick another name.", duplicate.Message);
         RpcException invalid = await Assert.ThrowsAsync<RpcException>(() => Call("profile.add", new JsonObject { ["name"] = "bad name", ["local"] = true }));
         Assert.Contains("not valid", invalid.Message);
+        RpcException reserved = await Assert.ThrowsAsync<RpcException>(() => Call("profile.add", new JsonObject { ["name"] = "default", ["local"] = true }));
+        Assert.Contains("reserved", reserved.Message);
+        Assert.Contains("Pick another name.", reserved.Message);
 
-        Assert.Equal(before, File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.Equal(before, File.ReadAllText(ConfigPath));
         Assert.False(File.Exists(LocalProfilesPath));
     }
 
     [Fact]
-    public async Task profile_use_saves_the_choice_to_the_local_file_only_and_null_means_the_top_level_sources()
+    public async Task profile_use_saves_the_choice_to_the_local_file_only_and_null_means_the_top_level_settings()
     {
         await InitSample();
         await Call("profile.add", new JsonObject { ["name"] = "Dev", ["local"] = false });
-        string configBefore = File.ReadAllText(_temp.Combine("holysheet.json"));
+        string configBefore = File.ReadAllText(ConfigPath);
 
         JsonObject state = await Call("profile.use", new JsonObject { ["name"] = "Dev" });
         Assert.Equal("Dev", Profiles(state)["active"]!.GetValue<string>());
         Assert.Equal("localFile", Profiles(state)["selectedBy"]!.GetValue<string>());
-        Assert.Equal(configBefore, File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.Equal(configBefore, File.ReadAllText(ConfigPath));
         Assert.Contains("\"profile\": \"Dev\"", File.ReadAllText(LocalProfilesPath));
 
         state = await Call("profile.use", new JsonObject { ["name"] = null });
         Assert.Null(Profiles(state)["active"]);
         Assert.Equal("localFile", Profiles(state)["selectedBy"]!.GetValue<string>());
         Assert.Contains("\"profile\": \"\"", File.ReadAllText(LocalProfilesPath));
-        Assert.Equal(configBefore, File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.Equal(configBefore, File.ReadAllText(ConfigPath));
     }
 
     [Fact]
@@ -135,27 +213,118 @@ public sealed class DesktopHostTests : IDisposable
     }
 
     [Fact]
-    public async Task profile_save_replaces_the_sources_in_the_store_that_holds_the_profile()
+    public async Task profile_rename_changes_only_the_file_that_holds_the_profile_and_moves_the_references_to_it()
     {
         await InitSample();
         await Call("profile.add", new JsonObject { ["name"] = "Shared", ["local"] = false });
         await Call("profile.add", new JsonObject { ["name"] = "Mine", ["local"] = true });
-        var sources = new JsonArray(new JsonObject { ["type"] = "csv", ["path"] = "Other", ["name"] = null });
+        EditConfigFile(root => root["profile"] = "Shared");
+        await Call("profile.use", new JsonObject { ["name"] = "Mine" });
+        string configBefore = File.ReadAllText(ConfigPath);
 
-        string configBefore = File.ReadAllText(_temp.Combine("holysheet.json"));
-        JsonObject state = await Call("profile.save", new JsonObject { ["name"] = "Mine", ["sources"] = sources.DeepClone() });
-        Assert.Equal(configBefore, File.ReadAllText(_temp.Combine("holysheet.json")));
-        Assert.Equal("Other", Item(state, "Mine")["sources"]![0]!["path"]!.GetValue<string>());
-        Assert.Contains("Other", File.ReadAllText(LocalProfilesPath));
+        JsonObject state = await Call("profile.rename", new JsonObject { ["name"] = "Mine", ["to"] = "Mine2" });
+        Assert.Equal(configBefore, File.ReadAllText(ConfigPath));
+        Assert.Equal(["Mine2", "Shared"], Names(state));
+        Assert.Equal("Mine2", Profiles(state)["active"]!.GetValue<string>());
+        Assert.Contains("\"profile\": \"Mine2\"", File.ReadAllText(LocalProfilesPath));
+        Assert.Equal(SectionKeys, JsonNode.Parse(File.ReadAllText(LocalProfilesPath))!["profiles"]!["Mine2"]!.AsObject().Select(member => member.Key));
 
         string localBefore = File.ReadAllText(LocalProfilesPath);
-        state = await Call("profile.save", new JsonObject { ["name"] = "Shared", ["sources"] = sources.DeepClone() });
+        state = await Call("profile.rename", new JsonObject { ["name"] = "Shared", ["to"] = "Team" });
         Assert.Equal(localBefore, File.ReadAllText(LocalProfilesPath));
-        Assert.Single(Item(state, "Shared")["sources"]!.AsArray());
-        Assert.Contains("Other", File.ReadAllText(_temp.Combine("holysheet.json")));
-        Assert.False(Item(state, "Shared")["states"]![0]!["exists"]!.GetValue<bool>());
+        Assert.Equal(["Mine2", "Team"], Names(state));
+        JsonObject root = JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject();
+        Assert.Equal("Team", root["profile"]!.GetValue<string>());
+        Assert.Equal(["Team"], root["profiles"]!.AsObject().Select(member => member.Key));
+    }
 
-        RpcException error = await Assert.ThrowsAsync<RpcException>(() => Call("profile.save", new JsonObject { ["name"] = "Nope", ["sources"] = sources.DeepClone() }));
+    [Fact]
+    public async Task profile_rename_rejects_a_missing_taken_reserved_or_bad_name_and_writes_nothing()
+    {
+        await InitSample();
+        await Call("profile.add", new JsonObject { ["name"] = "Shared", ["local"] = false });
+        await Call("profile.add", new JsonObject { ["name"] = "Mine", ["local"] = true });
+        string configBefore = File.ReadAllText(ConfigPath);
+        string localBefore = File.ReadAllText(LocalProfilesPath);
+
+        RpcException missing = await Assert.ThrowsAsync<RpcException>(() => Call("profile.rename", new JsonObject { ["name"] = "Nope", ["to"] = "X" }));
+        Assert.Contains("'Nope' does not exist", missing.Message);
+        RpcException taken = await Assert.ThrowsAsync<RpcException>(() => Call("profile.rename", new JsonObject { ["name"] = "Mine", ["to"] = "Shared" }));
+        Assert.Contains("'Shared' already exists", taken.Message);
+        RpcException reserved = await Assert.ThrowsAsync<RpcException>(() => Call("profile.rename", new JsonObject { ["name"] = "Mine", ["to"] = "Default" }));
+        Assert.Contains("reserved", reserved.Message);
+        Assert.Contains("Pick another name.", reserved.Message);
+        RpcException invalid = await Assert.ThrowsAsync<RpcException>(() => Call("profile.rename", new JsonObject { ["name"] = "Mine", ["to"] = "no good" }));
+        Assert.Contains("not valid", invalid.Message);
+
+        Assert.Equal(configBefore, File.ReadAllText(ConfigPath));
+        Assert.Equal(localBefore, File.ReadAllText(LocalProfilesPath));
+    }
+
+    [Fact]
+    public async Task profile_save_with_no_name_saves_the_top_level_settings_and_keeps_profile_and_profiles()
+    {
+        JsonObject state = await InitSample();
+        await Call("profile.add", new JsonObject { ["name"] = "Dev", ["local"] = false });
+        EditConfigFile(root =>
+        {
+            root["profile"] = "Dev";
+            root["profiles"]!["Sparse"] = new JsonObject { ["codegen"] = new JsonObject { ["namespace"] = "Sparse.Ns" } };
+        });
+        JsonObject before = JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject();
+        JsonObject config = Item(await Call("project.state"), null)["config"]!.DeepClone().AsObject();
+        config["codegen"]!["namespace"] = "My.Game";
+        config["build"] = new JsonObject { ["label"] = null, ["parallel"] = false };
+        config["profile"] = "Other";
+        config["profiles"] = new JsonObject();
+
+        JsonObject saved = await SaveProfile(null, config);
+
+        Assert.Equal("My.Game", saved["config"]!["codegen"]!["namespace"]!.GetValue<string>());
+        Assert.Equal("My.Game", Item(saved, null)["config"]!["codegen"]!["namespace"]!.GetValue<string>());
+        JsonObject after = JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject();
+        Assert.Equal("My.Game", after["codegen"]!["namespace"]!.GetValue<string>());
+        Assert.Equal(before["profile"]!.ToJsonString(), after["profile"]!.ToJsonString());
+        Assert.Equal(before["profiles"]!.ToJsonString(), after["profiles"]!.ToJsonString());
+        Assert.True(saved["sources"]![0]!["exists"]!.GetValue<bool>());
+        Assert.False(File.Exists(LocalProfilesPath));
+
+        config["sources"]![0]!["type"] = "nonsense";
+        string text = File.ReadAllText(ConfigPath);
+        await Assert.ThrowsAnyAsync<Exception>(() => SaveProfile(null, config));
+        Assert.Equal(text, File.ReadAllText(ConfigPath));
+    }
+
+    [Fact]
+    public async Task profile_save_with_a_name_replaces_every_section_in_the_store_that_holds_the_profile()
+    {
+        await InitSample();
+        await Call("profile.add", new JsonObject { ["name"] = "Shared", ["local"] = false });
+        await Call("profile.add", new JsonObject { ["name"] = "Mine", ["local"] = true });
+        EditConfigFile(root => root["profiles"]!["Shared"] = new JsonObject { ["sources"] = root["profiles"]!["Shared"]!["sources"]!.DeepClone() });
+        JsonObject edit = Item(await Call("project.state"), "Mine")["config"]!.DeepClone().AsObject();
+        edit["sources"] = new JsonArray(new JsonObject { ["type"] = "csv", ["path"] = "Other", ["name"] = null });
+        edit["output"]!["data"] = "MineData";
+
+        string configBefore = File.ReadAllText(ConfigPath);
+        JsonObject state = await SaveProfile("Mine", edit);
+        Assert.Equal(configBefore, File.ReadAllText(ConfigPath));
+        JsonObject mine = Item(state, "Mine");
+        Assert.Equal("Other", mine["config"]!["sources"]![0]!["path"]!.GetValue<string>());
+        Assert.Equal("MineData", mine["config"]!["output"]!["data"]!.GetValue<string>());
+        Assert.Equal("Other", mine["sources"]![0]!["resolved"]!.GetValue<string>().Split('/').Last());
+        Assert.Contains("MineData", File.ReadAllText(LocalProfilesPath));
+        Assert.Equal("Generated/Data", Item(state, null)["config"]!["output"]!["data"]!.GetValue<string>());
+
+        string localBefore = File.ReadAllText(LocalProfilesPath);
+        edit["output"]!["data"] = "SharedData";
+        state = await SaveProfile("Shared", edit);
+        Assert.Equal(localBefore, File.ReadAllText(LocalProfilesPath));
+        Assert.Equal(SectionKeys, KeysOf(File.ReadAllText(ConfigPath), "Shared"));
+        Assert.Contains("SharedData", File.ReadAllText(ConfigPath));
+        Assert.False(Item(state, "Shared")["sources"]![0]!["exists"]!.GetValue<bool>());
+
+        RpcException error = await Assert.ThrowsAsync<RpcException>(() => SaveProfile("Nope", edit));
         Assert.Contains("'Nope' does not exist", error.Message);
     }
 
@@ -168,15 +337,15 @@ public sealed class DesktopHostTests : IDisposable
         await Call("profile.use", new JsonObject { ["name"] = "Mine" });
 
         JsonObject state = await Call("profile.remove", new JsonObject { ["name"] = "Mine" });
-        Assert.Equal(["Shared"], Profiles(state)["items"]!.AsArray().Select(item => item!["name"]!.GetValue<string>()));
+        Assert.Equal(["Shared"], Names(state));
         Assert.Null(Profiles(state)["active"]);
         Assert.Equal("none", Profiles(state)["selectedBy"]!.GetValue<string>());
         Assert.DoesNotContain("Mine", File.ReadAllText(LocalProfilesPath));
-        Assert.Contains("\"Shared\"", File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.Contains("\"Shared\"", File.ReadAllText(ConfigPath));
 
         state = await Call("profile.remove", new JsonObject { ["name"] = "Shared" });
-        Assert.Empty(Profiles(state)["items"]!.AsArray());
-        Assert.DoesNotContain("Shared", File.ReadAllText(_temp.Combine("holysheet.json")));
+        Assert.Empty(Names(state));
+        Assert.DoesNotContain("Shared", File.ReadAllText(ConfigPath));
 
         RpcException error = await Assert.ThrowsAsync<RpcException>(() => Call("profile.remove", new JsonObject { ["name"] = "Shared" }));
         Assert.Contains("'Shared' does not exist", error.Message);
@@ -193,6 +362,31 @@ public sealed class DesktopHostTests : IDisposable
 
         Assert.Null(profiles["active"]);
         Assert.Contains("'Gone' does not exist", profiles["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_profile_whose_sections_cannot_be_read_is_listed_with_its_error_and_can_be_removed()
+    {
+        await InitSample();
+        EditConfigFile(root => root["profiles"] = new JsonObject
+        {
+            ["Broken"] = new JsonObject { ["sources"] = new JsonArray(new JsonObject { ["type"] = "nonsense" }) }
+        });
+
+        JsonObject state = await Call("project.state");
+        JsonObject broken = Item(state, "Broken");
+        Assert.Contains("The profile 'Broken' cannot be read", broken["error"]!.GetValue<string>());
+        Assert.Null(broken["config"]);
+        Assert.Empty(broken["sources"]!.AsArray());
+        Assert.Null(Item(state, null)["error"]);
+
+        await Call("profile.use", new JsonObject { ["name"] = "Broken" });
+        JsonObject selected = Profiles(await Call("project.state"));
+        Assert.Null(selected["active"]);
+        Assert.Contains("'Broken' cannot be read", selected["error"]!.GetValue<string>());
+
+        state = await Call("profile.remove", new JsonObject { ["name"] = "Broken" });
+        Assert.Empty(Names(state));
     }
 
     [Fact]
@@ -224,12 +418,12 @@ public sealed class DesktopHostTests : IDisposable
         Assert.True(state["canPreviewOffline"]!.GetValue<bool>());
         var config = state["config"]!.AsObject();
         config["sources"]!.AsArray().Add(new JsonObject { ["type"] = "google", ["spreadsheetId"] = "example", ["snapshot"] = "local-copy" });
-        await Call("config.save", new JsonObject { ["config"] = config.DeepClone() });
+        await SaveProfile(null, config.DeepClone().AsObject());
         Assert.False((await Call("project.state"))["canPreviewOffline"]!.GetValue<bool>());
         Directory.CreateDirectory(_temp.Combine("local-copy"));
         Assert.True((await Call("project.state"))["canPreviewOffline"]!.GetValue<bool>());
         config["sources"]!.AsArray().Add(new JsonObject { ["type"] = "googleFolder", ["folderId"] = "example" });
-        await Call("config.save", new JsonObject { ["config"] = config.DeepClone() });
+        await SaveProfile(null, config.DeepClone().AsObject());
         Assert.False((await Call("project.state"))["canPreviewOffline"]!.GetValue<bool>());
     }
 
@@ -322,7 +516,7 @@ public sealed class DesktopHostTests : IDisposable
         config["codegen"]!["namespace"] = "My.Game";
         config["build"] = new JsonObject { ["label"] = null, ["parallel"] = false };
 
-        JsonObject saved = await Call("config.save", new JsonObject { ["config"] = config });
+        JsonObject saved = await SaveProfile(null, config);
 
         Assert.Equal("My.Game", saved["config"]!["codegen"]!["namespace"]!.GetValue<string>());
         Assert.Contains("\"My.Game\"", File.ReadAllText(_temp.Combine("holysheet.json")));
@@ -330,7 +524,7 @@ public sealed class DesktopHostTests : IDisposable
 
         config["sources"]![0]!["type"] = "nonsense";
         string before = File.ReadAllText(_temp.Combine("holysheet.json"));
-        await Assert.ThrowsAnyAsync<Exception>(() => Call("config.save", new JsonObject { ["config"] = config }));
+        await Assert.ThrowsAnyAsync<Exception>(() => SaveProfile(null, config));
         Assert.Equal(before, File.ReadAllText(_temp.Combine("holysheet.json")));
     }
 
@@ -372,6 +566,83 @@ public sealed class DesktopHostTests : IDisposable
 
         JsonObject stopped = await Call("signing.stop");
         Assert.Null(stopped["config"]!["signing"]);
+    }
+
+    [Fact]
+    public async Task Signing_acts_on_the_asked_profile_and_leaves_Default_alone()
+    {
+        await InitSample();
+        await Call("profile.add", new JsonObject { ["name"] = "Dev", ["local"] = false });
+        string defaultKey = _temp.Combine("holysheet.private.key");
+        string devKey = _temp.Combine("holysheet.Dev.private.key");
+
+        JsonObject signed = await Call("signing.createKeyPair", new JsonObject { ["profile"] = "Dev" });
+        Assert.Equal(devKey, signed["privateKeyFile"]!.GetValue<string>());
+        Assert.True(File.Exists(devKey));
+        Assert.False(File.Exists(defaultKey));
+        Assert.False(string.IsNullOrEmpty(Item(signed, "Dev")["config"]!["signing"]!["publicKey"]!.GetValue<string>()));
+        Assert.Equal("holysheet.Dev.private.key", Item(signed, "Dev")["config"]!["signing"]!["privateKeyFile"]!.GetValue<string>());
+        Assert.True(Item(signed, "Dev")["keyFileExists"]!.GetValue<bool>());
+        Assert.Null(Item(signed, null)["config"]!["signing"]);
+        Assert.Null(signed["config"]!["signing"]);
+        Assert.False(File.Exists(LocalProfilesPath));
+        await Assert.ThrowsAsync<IOException>(() => Call("signing.createKeyPair", new JsonObject { ["profile"] = "Dev" }));
+
+        JsonObject ignored = await Call("signing.ignoreKey", new JsonObject { ["profile"] = "Dev" });
+        Assert.True(Item(ignored, "Dev")["keyIgnored"]!.GetValue<bool>());
+        Assert.False(Item(ignored, null)["keyIgnored"]!.GetValue<bool>());
+
+        await Call("profile.use", new JsonObject { ["name"] = "Dev" });
+        Assert.Equal("built", (await Run(commit: true))["status"]!.GetValue<string>());
+        JsonObject report = await Call("signing.verify", new JsonObject { ["profile"] = "Dev" });
+        Assert.True(report["success"]!.GetValue<bool>(), report.ToJsonString());
+        Assert.Equal("valid", report["signature"]!.GetValue<string>());
+        Assert.StartsWith("present, not checked", (await Call("signing.verify"))["signature"]!.GetValue<string>());
+
+        JsonObject stopped = await Call("signing.stop", new JsonObject { ["profile"] = "Dev" });
+        Assert.Null(Item(stopped, "Dev")["config"]!["signing"]);
+        Assert.Null(JsonNode.Parse(File.ReadAllText(ConfigPath))!["signing"]);
+        Assert.Equal(JsonValueKind.Object, JsonNode.Parse(File.ReadAllText(ConfigPath))!["profiles"]!["Dev"]!["signing"]!.GetValueKind());
+        Assert.Empty(JsonNode.Parse(File.ReadAllText(ConfigPath))!["profiles"]!["Dev"]!["signing"]!.AsObject());
+
+        RpcException unknown = await Assert.ThrowsAsync<RpcException>(() => Call("signing.stop", new JsonObject { ["profile"] = "Nope" }));
+        Assert.Contains("'Nope' does not exist", unknown.Message);
+    }
+
+    [Fact]
+    public async Task Signing_a_local_profile_changes_the_local_file_and_not_holysheet_json()
+    {
+        await InitSample();
+        await Call("profile.add", new JsonObject { ["name"] = "Mine", ["local"] = true });
+        string configBefore = File.ReadAllText(ConfigPath);
+
+        JsonObject signed = await Call("signing.createKeyPair", new JsonObject { ["profile"] = "Mine" });
+
+        Assert.Equal(configBefore, File.ReadAllText(ConfigPath));
+        Assert.Contains("publicKey", File.ReadAllText(LocalProfilesPath));
+        Assert.True(Item(signed, "Mine")["local"]!.GetValue<bool>());
+        Assert.False(string.IsNullOrEmpty(Item(signed, "Mine")["config"]!["signing"]!["publicKey"]!.GetValue<string>()));
+
+        string localBefore = File.ReadAllText(LocalProfilesPath);
+        await Call("signing.stop", new JsonObject { ["profile"] = "Mine" });
+        Assert.Equal(configBefore, File.ReadAllText(ConfigPath));
+        Assert.NotEqual(localBefore, File.ReadAllText(LocalProfilesPath));
+    }
+
+    [Fact]
+    public async Task A_never_built_CSV_project_opens_and_checks_offline_without_a_selection()
+    {
+        Directory.CreateDirectory(_temp.Combine("Csv"));
+        File.WriteAllText(_temp.Combine("Csv", "Item.csv"), "Key<int>\nId\n\n1\n");
+        File.WriteAllText(ConfigPath, "{ \"sources\": [ { \"type\": \"csv\", \"path\": \"Csv\" } ] }");
+
+        JsonObject state = await Call("project.open", new JsonObject { ["path"] = _temp.Path });
+        Assert.True(state["canPreviewOffline"]!.GetValue<bool>());
+        JsonObject result = await Call("run", new JsonObject { ["commit"] = false, ["offline"] = true, ["only"] = new JsonArray() });
+
+        Assert.Equal("checked", result["status"]!.GetValue<string>());
+        Assert.False(result["partial"]!.GetValue<bool>());
+        Assert.Empty(result["diagnostics"]!.AsArray());
     }
 
     [Fact]

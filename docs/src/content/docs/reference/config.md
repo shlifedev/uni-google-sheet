@@ -84,23 +84,29 @@ sidebar:
 
 ## profile, profiles
 
-이름을 붙인 소스 목록입니다. 설정 페이지에는 나오지 않으므로 파일을 직접 고칩니다. [프로필](../../tools/profiles/)
+이름을 붙인 설정 묶음입니다. 프로필 하나가 `sources`, `output`, `codegen`, `sheet`, `csv`, `signing`, `build` 중 원하는 섹션을 담습니다. [프로필](../../tools/profiles/)
 
 | 항목 | 기본값 | 설명 |
 | --- | --- | --- |
-| `profile` | 없음 | 기본으로 읽을 프로필의 이름. 없으면 맨 위 `sources`를 읽습니다. |
-| `profiles` | 없음 | 프로필 이름마다 `{ "sources": [ … ] }`. 항목은 위 `sources`와 같습니다. |
+| `profile` | 없음 | 기본으로 읽을 프로필의 이름. 없으면 맨 위 설정을 읽습니다. |
+| `profiles` | 없음 | 프로필 이름마다 한 객체. 객체의 키는 맨 위와 같은 섹션 이름이고, 값은 그 섹션과 같은 모양입니다. |
 
 ```jsonc
 "profile": "Dev",
 "profiles": {
-  "Dev": { "sources": [ { "type": "googleFolder", … } ] }
+  "Dev": {
+    "sources": [ { "type": "googleFolder", … } ],
+    "output":  { "code": "Assets/Dev/Tables", "data": "Assets/StreamingAssets/DevTables" }
+  }
 }
 ```
 
-- 프로필의 `sources`는 맨 위 `sources`를 통째로 대신합니다. `auth`와 `snapshot`도 프로필 안에 다시 적습니다.
+- 프로필이 가진 섹션은 맨 위의 같은 섹션을 통째로 대신합니다. 항목 하나씩 합치지 않습니다. 위 예의 `output`에는 `schema`가 없으므로 `schema`는 맨 위 값이 아니라 기본값(`true`)입니다. `sources`도 마찬가지여서 `auth`와 `snapshot`을 프로필 안에 다시 적습니다.
+- 프로필이 적지 않은 섹션은 맨 위 값을 그대로 읽습니다. `sources`만 적은 프로필은 맨 위 `output`을 따릅니다.
+- 맨 위 설정은 `Default` 프로필입니다. 다른 프로필에 `Default`라는 이름은 쓸 수 없습니다(대소문자 구분 없음).
 - 프로필 이름에는 글자, 숫자, `-`, `_`, `.`만 씁니다.
-- 프로필마다 소스가 하나 이상 있어야 합니다.
+- 프로필이 읽는 설정에 소스가 하나 이상 있어야 합니다. `sources`를 적지 않으면 맨 위 `sources`를 읽고, `"sources": []`이면 소스가 없어 빌드가 멈춥니다.
+- 읽을 수 없는 섹션(없는 소스 종류, 모양이 틀린 섹션)이 있는 프로필을 고르면 프로필 이름을 알리며 멈춥니다. 프로필을 고르지 않은 실행도 소스가 없는 프로필처럼 오류로 알리고, 다른 프로필을 고른 실행은 영향을 받지 않습니다.
 - `--profile` 옵션, 환경 변수 `HOLYSHEET_PROFILE`, 로컬 프로필 파일이 `profile`보다 먼저입니다. [어떤 프로필을 읽는지](../../tools/profiles/#어떤-프로필을-읽는지)
 
 ### 로컬 프로필 파일

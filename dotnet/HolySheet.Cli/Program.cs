@@ -114,8 +114,8 @@ public static class Program
               --out <path>         Private key file to write (default: holysheet.private.key)  (keygen)
               --write-config       Store the public key in the config                          (keygen)
               --public-key <key>   Verify the signature with this key instead of the config's  (verify)
-              --profile <name>     Read this profile's sources instead of the selected ones    (build, check, watch, push, profile)
-              --none               Read the top-level sources even when a profile is set       (profile use)
+              --profile <name>     Read this profile's settings instead of the selected ones   (build, check, watch, push, verify, profile)
+              --none               Read the top-level settings even when a profile is set      (profile use)
               --folder <id|url>    Drive folder the new profile reads                          (profile add)
               --spreadsheet <id|url>  Spreadsheet the new profile reads                        (profile add)
 
@@ -703,7 +703,7 @@ internal static class Commands
         }
 
         var edit = new DiagnosticBag();
-        if (!ProfileEdits.Add(config, local, name, true, sources, edit))
+        if (!ProfileEdits.Add(config, local, name, true, ProfileConfig.FromSources(sources), edit))
         {
             console.Error(edit.Items[0].Message);
             return Program.ExitError;
@@ -834,7 +834,7 @@ internal static class Commands
         string manifestName = TableManifest.DefaultFileName;
         if (File.Exists(arguments.ConfigPath))
         {
-            HolySheetConfig config = HolySheetConfig.Load(arguments.ConfigPath);
+            HolySheetConfig config = HolySheetConfig.LoadForRun(arguments.ConfigPath, arguments.Get("--profile"));
             publicKey ??= config.Signing.PublicKey;
             manifestName = config.Output.ManifestFile;
         }
