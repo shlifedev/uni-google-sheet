@@ -11,7 +11,7 @@ namespace HolySheet.Core
     public sealed class SheetCache
     {
         public const string DefaultDirectory = ".holysheet/cache";
-        private const string IndexFileName = "sheets.index";
+        internal const string IndexFileName = "sheets.index";
         // Version 2 added each workbook's origin. An older cache is not read: the next partial build asks for a full one.
         private const string Header = "holysheet-sheet-cache 2";
         private const string HeaderWithPreviews = "holysheet-sheet-cache 3";

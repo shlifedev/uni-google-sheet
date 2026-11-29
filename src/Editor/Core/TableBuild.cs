@@ -111,11 +111,8 @@ namespace HolySheet.Core
 
         public bool IsReleased => _released;
 
-        /// <summary>
-        /// Hash of the manifest that was on disk when the build started; null when there was none. A commit checks it again,
-        /// so a build never writes over output that another build wrote in the meantime.
-        /// </summary>
-        internal string? BaseManifestHash { get; set; }
+        /// <summary>The published data, source grids and generated output revision observed before reading the sources.</summary>
+        internal (string? Manifest, string? Sheets, string? Output) StartingState { get; set; }
 
         public void ReleaseBuildData()
         {
@@ -163,7 +160,7 @@ namespace HolySheet.Core
 
             result.CsvBackend = parser.Name;
             ITableCodec codec = TableCodecs.Find(config.Codegen.Serializer)!;
-            result.BaseManifestHash = HashManifestOnDisk(config);
+            result.StartingState = ReadBuildState(config);
 
             var readWatch = Stopwatch.StartNew();
             SheetSelection? only = options.Only is { IsEmpty: false } selection ? selection : null;
@@ -325,13 +322,14 @@ namespace HolySheet.Core
 
             using (OutputLock.Acquire(config.Resolve(config.CacheDirectory), CommitLockTimeout))
             {
-                if (HashManifestOnDisk(config) != result.BaseManifestHash)
+                if (ReadBuildState(config) != result.StartingState)
                 {
                     throw new IOException("Another build wrote the output while this one was running. Nothing was written, so its changes are kept; run this build again.");
                 }
 
                 CommitReport report = OutputCommitter.Commit(result.Output, config.Resolve(config.Output.Code), config.Resolve(config.Output.Data),
-                    config.Output.Csv == null ? null : config.Resolve(config.Output.Csv));
+                    config.Output.Csv == null ? null : config.Resolve(config.Output.Csv),
+                    Path.Combine(config.Resolve(config.CacheDirectory), OutputCommitter.RevisionFileName));
                 SaveCache(config, result);
                 return report;
             }
@@ -339,16 +337,22 @@ namespace HolySheet.Core
 
         internal static TimeSpan CommitLockTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
-        private static string? HashManifestOnDisk(HolySheetConfig config)
+        private static (string?, string?, string?) ReadBuildState(HolySheetConfig config)
         {
-            string manifestPath = Path.Combine(config.Resolve(config.Output.Data), config.Output.ManifestFile);
+            string cache = config.Resolve(config.CacheDirectory);
+            return (HashFile(Path.Combine(config.Resolve(config.Output.Data), config.Output.ManifestFile)),
+                HashFile(Path.Combine(cache, SheetCache.IndexFileName)), HashFile(Path.Combine(cache, OutputCommitter.RevisionFileName)));
+        }
+
+        private static string? HashFile(string path)
+        {
             try
             {
-                return File.Exists(manifestPath) ? SheetCache.HashManifest(File.ReadAllBytes(manifestPath)) : null;
+                return File.Exists(path) ? SheetCache.HashManifest(File.ReadAllBytes(path)) : null;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                // Unreadable now; a commit will find out properly. Use a value no real hash equals, so it is not mistaken for "no manifest".
+                // Keep an unreadable baseline distinct from an absent file.
                 return "unreadable";
             }
         }
