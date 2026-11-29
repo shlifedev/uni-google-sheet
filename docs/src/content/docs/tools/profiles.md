@@ -1,0 +1,159 @@
+---
+title: 프로필
+description: holysheet.json을 고치지 않고, 체크아웃마다 다른 스프레드시트를 읽게 하는 방법입니다.
+sidebar:
+  order: 3.1
+---
+
+프로필은 이름을 붙인 소스 목록입니다. 프로필을 고르면 빌드는 `holysheet.json`의 맨 위 `sources` 대신 그 프로필의 소스를 읽습니다. 같은 저장소를 두 곳에 체크아웃하면(예: `git worktree`) 두 체크아웃은 `holysheet.json` 하나를 같이 씁니다. 그래도 체크아웃마다 다른 프로필을 고를 수 있으므로, 서로 다른 스프레드시트를 읽을 수 있습니다.
+
+## 이런 때 씁니다
+
+- **원본은 두고 사본에서 실험할 때.** 두 번째 체크아웃이 스프레드시트의 사본을 읽게 합니다. 실험이 끝나면 [Google 시트로 되돌려 쓰기](../push/#두-체크아웃으로-실험하고-원본에-반영하기)로 원본에 반영합니다.
+- **팀이 개발용 시트와 실제 시트를 나눠 쓸 때.** `holysheet.json`에 프로필을 적고 기본으로 읽을 프로필을 정합니다. [팀이 함께 쓰는 프로필](#팀이-함께-쓰는-프로필)
+
+## 사본을 프로필로 연결하기
+
+원본 스프레드시트 `ORIGINAL_ID`를 읽는 프로젝트에서, 사본 `COPY_ID`를 읽는 프로필 `exp`를 만드는 예입니다.
+
+1. Google Drive에서 원본을 열고 **파일 → 사본 만들기**로 사본을 만듭니다.
+2. 사본의 **공유**에서 서비스 계정의 이메일 주소를 추가합니다. 읽기만 하려면 **뷰어**로, 사본에 push도 하려면 **편집자**로 추가합니다.
+3. 사본을 로컬 프로필로 추가하고, 이 체크아웃에서 그 프로필을 고릅니다.
+
+   ```bash
+   holysheet profile add exp --spreadsheet COPY_ID
+   holysheet profile use exp
+   ```
+
+4. 빌드합니다. 첫 줄에 지금 읽는 프로필이 표시됩니다.
+
+   ```text
+   $ holysheet build
+   profile: exp (local)
+   ```
+
+`--spreadsheet`와 `--folder`에는 id 대신 URL을 통째로 붙여넣어도 됩니다.
+
+:::note
+서비스 계정은 개인 Drive에 있는 스프레드시트를 복사할 수 없습니다. Google이 `Service Accounts do not have storage quota`라고 답합니다. 사본은 사람이 Drive에서 만들거나 다른 도구로 만들고, `holysheet profile add`로 연결합니다.
+:::
+
+Drive 폴더 소스라면 폴더 안의 파일을 새 폴더에 복사하고 `--folder <새 폴더의 id>`로 추가합니다. 복사한 파일의 이름은 원본과 같게 맞춥니다. 스냅샷은 워크북마다 파일 이름으로 폴더를 만들기 때문입니다.
+
+## 명령
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `holysheet profile` | 프로필 목록을 보여 줍니다. [지금 읽는 프로필 확인하기](#지금-읽는-프로필-확인하기) |
+| `holysheet profile use <이름>` | 이 체크아웃에서 그 프로필을 읽습니다. |
+| `holysheet profile use --none` | 이 체크아웃에서 맨 위 `sources`를 읽습니다. `holysheet.json`에 기본 프로필이 있어도 마찬가지입니다. |
+| `holysheet profile add <이름> --spreadsheet <id 또는 URL>` | 로컬 프로필을 만듭니다. 지금 읽는 소스를 복사하고 `google` 소스의 `spreadsheetId`만 바꿉니다. |
+| `holysheet profile add <이름> --folder <id 또는 URL>` | 로컬 프로필을 만듭니다. 지금 읽는 소스를 복사하고 `googleFolder` 소스의 `folderId`만 바꿉니다. |
+| `holysheet profile remove <이름>` | 로컬 프로필을 지웁니다. 이 체크아웃이 고른 프로필이었다면 선택도 함께 지워집니다. |
+
+`profile add`에 대해 알아 둘 점입니다.
+
+- 지금 읽는 소스는 고른 프로필이 있으면 그 프로필의 소스이고, 없으면 맨 위 `sources`입니다. 다른 프로필에서 시작하려면 `--profile <이름>`을 붙입니다.
+- `auth`, `snapshot`, `sheets` 같은 나머지 항목은 그대로 복사됩니다.
+- 바꿀 종류의 소스가 정확히 하나일 때만 만듭니다. 없거나 여럿이면 다음처럼 멈춥니다. 이때는 `holysheet.json`에 프로필을 직접 적습니다.
+
+  ```text wrap
+  The active sources have 2 googleFolder sources, so it is unclear which id to replace. Add the profile by editing holysheet.json.
+  ```
+
+- 만든 프로필을 바로 고르지는 않습니다. 이어서 `holysheet profile use <이름>`을 실행합니다.
+
+`profile remove`는 로컬 프로필만 지웁니다. `holysheet.json`에 있는 프로필은 그 파일을 직접 고쳐서 지웁니다.
+
+## 어떤 프로필을 읽는지
+
+빌드는 아래 표의 위에서부터 보고, 처음으로 정해진 것을 따릅니다.
+
+| 순서 | 정하는 곳 | 예 |
+| --- | --- | --- |
+| 1 | `--profile <이름>` 옵션 | `holysheet build --profile exp` |
+| 2 | 환경 변수 `HOLYSHEET_PROFILE` | `HOLYSHEET_PROFILE=exp holysheet build` |
+| 3 | 이 체크아웃의 `.holysheet/local/profiles.json` | `holysheet profile use exp`가 적습니다. |
+| 4 | `holysheet.json`의 `profile` | 팀의 기본 프로필 |
+| 5 | 정한 곳이 없음 | 맨 위 `sources`를 읽습니다. |
+
+- 이름은 로컬 프로필에서 먼저 찾고, 없으면 `holysheet.json`의 프로필에서 찾습니다. 같은 이름이 양쪽에 있으면 로컬 프로필을 읽습니다.
+- 없는 이름이면 빌드하지 않고 있는 이름을 알려 줍니다.
+
+  ```text wrap
+  error: The profile 'exp' does not exist. Available profiles: Dev. Pick one with --profile <name>, or run 'holysheet profile use <name>'.
+  ```
+
+- HolySheet 창과 데스크톱 앱에는 `--profile`이 없으므로 2번부터 따릅니다. 고른 프로필이 있으면 툴바에 그 이름이 표시되고, 마우스를 올리면 **빌드는 이 프로필의 소스를 읽습니다.**라고 알려 줍니다.
+- **설정 → 소스**는 어떤 프로필을 읽든 맨 위 `sources`를 보여 주고 저장합니다.
+
+## 지금 읽는 프로필 확인하기
+
+`holysheet profile`은 프로필 목록을 보여 줍니다. 지금 읽는 프로필에는 `*`와 그 프로필을 정한 곳이 붙습니다.
+
+```text
+$ holysheet profile
+  Dev  (config)
+* exp  (local)  selected by local file
+```
+
+`local`은 이 체크아웃의 로컬 프로필, `config`는 `holysheet.json`의 프로필입니다. 고른 프로필이 없으면 `No profile is active. Builds read the top-level sources.`라고 표시합니다.
+
+`build`, `check`, `watch`, `push`도 첫 줄에 `profile: exp (local)`처럼 지금 읽는 프로필을 출력합니다. `--json`을 붙이면 결과에 `profile` 항목이 들어갑니다.
+
+## 팀이 함께 쓰는 프로필
+
+`holysheet.json`에 적은 프로필은 저장소를 받은 모든 사람이 고를 수 있습니다. 프로필 하나는 소스 목록 전체이므로 `auth`와 `snapshot`도 다시 적습니다.
+
+```jsonc title="holysheet.json"
+{
+  "sources": [
+    {
+      "type": "googleFolder",
+      "folderId": "1Live…",
+      "auth": { "type": "apiKey", "apiKeyEnv": "GOOGLE_API_KEY" },
+      "snapshot": "Snapshots/Tables"
+    }
+  ],
+  "profile": "Dev",
+  "profiles": {
+    "Dev": {
+      "sources": [
+        {
+          "type": "googleFolder",
+          "folderId": "1Dev…",
+          "auth": { "type": "apiKey", "apiKeyEnv": "GOOGLE_API_KEY" },
+          "snapshot": "Snapshots/Tables"
+        }
+      ]
+    }
+  }
+}
+```
+
+이 설정에서 아무 프로필도 고르지 않은 체크아웃은 기본 프로필 `Dev`를 읽습니다. 맨 위 `sources`의 실제 시트를 읽으려면 `holysheet profile use --none`을 실행합니다.
+
+- 프로필 이름에는 글자, 숫자, `-`, `_`, `.`만 씁니다.
+- 프로필마다 소스가 하나 이상 있어야 합니다.
+- 프로필은 설정 페이지에 나오지 않습니다. `holysheet.json`을 직접 고칩니다. 설정 페이지에서 저장해도 프로필은 그대로 남습니다.
+
+## 체크아웃마다 따로 두는 파일
+
+`holysheet profile use`, `add`, `remove`는 `.holysheet/local/profiles.json`을 고칩니다. 이 폴더에는 `*` 한 줄만 적힌 `.gitignore`가 함께 생기므로 git에 올라가지 않습니다. 그래서 체크아웃마다 다른 프로필을 고를 수 있습니다.
+
+```jsonc title=".holysheet/local/profiles.json"
+{
+  "profile": "exp",
+  "profiles": {
+    "exp": {
+      "sources": [
+        { "type": "google", "spreadsheetId": "COPY_ID", … }
+      ]
+    }
+  }
+}
+```
+
+`profile`이 `""`이면 맨 위 `sources`를 읽습니다. `holysheet profile use --none`이 이렇게 적습니다. 같은 폴더의 `base/`에는 [push](../push/#push가-비교하는-세-가지)가 쓰는 마지막 동기화 기록이 있습니다.
+
+`git worktree add`로 만든 새 체크아웃에는 이 폴더가 없습니다. 키 파일처럼 git에 올리지 않은 파일도 없으므로, 필요한 파일은 새 체크아웃에 복사합니다.

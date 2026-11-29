@@ -50,6 +50,8 @@ built: 3 tables, 6 rows, 3 enums; 13 files written, 0 deleted, 0 unchanged (read
 | `holysheet check` | 시트를 읽고 검사만 합니다. 코드와 데이터는 쓰지 않습니다. |
 | `holysheet build` | 시트를 읽고 코드와 데이터를 씁니다. |
 | `holysheet watch` | 빌드한 뒤, 시트가 바뀔 때마다 다시 빌드합니다. |
+| `holysheet push` | 스냅샷 CSV에서 바뀐 셀을 원래 Google 스프레드시트에 씁니다. [Google 시트로 되돌려 쓰기](../push/) |
+| `holysheet profile` | 프로필 목록을 보여 줍니다. `use <이름>`, `use --none`, `add <이름>`, `remove <이름>`으로 이 체크아웃의 프로필을 고르거나 만들거나 지웁니다. [프로필](../profiles/#명령) |
 | `holysheet diff <이전> <이후>` | 두 빌드 사이에 바뀐 테이블을 보여 줍니다. |
 | `holysheet verify <데이터 폴더>` | 데이터 폴더의 해시와 서명을 확인합니다. |
 | `holysheet keygen` | 서명용 키 쌍을 만듭니다. |
@@ -65,6 +67,10 @@ built: 3 tables, 6 rows, 3 enums; 13 files written, 0 deleted, 0 unchanged (read
 | `--interval <초>` | watch | Google 시트를 다시 읽는 간격입니다. 기본값은 30초입니다. |
 | `--json` | 모든 명령 | 결과를 JSON으로 출력합니다. 다른 프로그램에서 읽을 때 씁니다. |
 | `--force` | init, keygen | 이미 있는 파일을 덮어씁니다. |
+| `--force` | push | 충돌하는 셀에서 스냅샷의 값이 이깁니다. |
+| `--dry-run` | push | 무엇을 쓸지 보여 주고 아무것도 쓰지 않습니다. |
+| `--discard-local` | build, check, watch | push하지 않은 스냅샷의 변경을 버리고 Google의 내용으로 바꿉니다. [온라인으로 읽다가 멈출 때](../push/#온라인으로-읽다가-멈출-때) |
+| `--profile <이름>` | build, check, watch, push, profile | 이 프로필의 소스를 읽습니다. [어떤 프로필을 읽는지](../profiles/#어떤-프로필을-읽는지) |
 
 전체 옵션은 `holysheet help`로 볼 수 있습니다.
 
@@ -82,7 +88,7 @@ failed: 1 errors, 0 warnings. Nothing was written.
 | 종료 코드 | 의미 |
 | --- | --- |
 | `0` | 성공 |
-| `1` | 시트에 오류가 있거나 검증에 실패했습니다. |
+| `1` | 시트에 오류가 있거나, 검증이나 push에 실패했습니다. |
 | `2` | 명령이나 옵션을 잘못 적었습니다. |
 | `3` | 도구가 실행되지 못했습니다. |
 

@@ -305,6 +305,8 @@ about 0.5 s.
       "auth": { "type": "apiKey", "apiKeyEnv": "HOLYSHEET_GOOGLE_KEY" },
       "snapshot": "Sheets/DriveSnapshot" }
   ],
+  "profile":  null,                                                          // the profile builds read by default; null reads "sources"
+  "profiles": { "Dev": { "sources": [ … ] } },                               // named source lists, see Profiles
   "output":  { "code": "Assets/Game/Generated/Tables", "data": "Assets/StreamingAssets/Tables", "csv": null, "schema": true },
   "codegen": { "namespace": "Game.Data", "tablesClass": "GameTables", "serializer": "memorypack" },
   "sheet":   { "header": ["type", "name", "comment"], "arraySeparator": "," },
@@ -327,8 +329,8 @@ Two kinds of Google source, both added from the window (Settings → Sources →
 |---|---|---|---|
 | `public` | a spreadsheet shared as "anyone with the link" | yes (fetched as one xlsx export) | no: a folder cannot be listed without credentials |
 | `apiKey` | link-shared spreadsheets and folders; enable the Sheets and Drive APIs for the key | yes | yes |
-| `serviceAccount` | private files: share the spreadsheet or folder with the account's e-mail (`client_email`) as a viewer | yes | yes |
-| `accessToken` | an OAuth token with the `drive.readonly` scope, from an environment variable | yes | yes |
+| `serviceAccount` | private files: share the spreadsheet or folder with the account's e-mail (`client_email`) as a viewer, or as an editor to [push](#push) | yes | yes |
+| `accessToken` | an OAuth token with the `drive.readonly` scope (push also needs `spreadsheets`), from an environment variable | yes | yes |
 | `command` | credentials from a command (`"command": "gcloud auth print-access-token"`): it prints an access token, JSON with `access_token`, or a service account's JSON key | yes | yes |
 | `custom` | credentials from a C# class of your project (`"provider": "vault"`), Unity editor only | yes | yes |
 
@@ -345,7 +347,7 @@ Requests are kept few, because the Sheets API allows 60 reads a minute per accou
 
 Keys come from files, environment variables, a credential command or a provider class, never from the command line. With `snapshot` set, what was fetched is
 also saved as CSV (one folder per workbook for a Drive folder): commit it for reviewable diffs, and build from it with
-`--offline`. In the Unity or desktop tree, right-click a Google tab and choose **Use local copy** to download its CSV.
+`--offline`. Edits to the snapshot go back to Google with [`holysheet push`](#push). In the Unity or desktop tree, right-click a Google tab and choose **Use local copy** to download its CSV.
 Checks and builds read that copy. **Download again from Google** refreshes that tab and its preview. **Use Google original**
 returns the tab to normal reads. Ctrl+R, Cmd+R or F5 refreshes all sources and their local copies.
 
@@ -377,6 +379,166 @@ public sealed class VaultCredentials : IGoogleCredentialProvider
 The provider runs on a background thread, once per source per build, so it must not call Unity's API. A service
 account key is signed and exchanged for a token by HolySheet. The `holysheet` CLI cannot load editor classes: for CI, use
 `"type": "command"` with a command that prints the same credentials, or build `--offline` from the snapshot.
+
+## Profiles
+
+A profile is a named list of sources. While a profile is active, builds read its sources instead of the top-level
+`sources`. Two checkouts of one repository (for example two `git worktree`s) share one `holysheet.json` and can still
+read different spreadsheets: each picks its own profile.
+
+| Where | Holds | In git |
+|---|---|---|
+| `holysheet.json`: `profiles`, `profile` | profiles for everyone; `profile` names the default | yes |
+| `.holysheet/local/profiles.json` | this checkout's own profiles, and its choice in `profile` | no: the folder holds a `.gitignore` of `*` |
+
+A run takes the first of these that is set:
+
+1. `--profile <name>` (`build`, `check`, `watch`, `push`, `profile`)
+2. the environment variable `HOLYSHEET_PROFILE`
+3. `profile` in `.holysheet/local/profiles.json`, which `holysheet profile use` writes
+4. `profile` in `holysheet.json`
+5. nothing: the top-level `sources`
+
+A name is looked up in the local profiles first, then in `holysheet.json`. An unknown name stops the run and lists the
+names that exist. `build`, `check`, `watch` and `push` print `profile: <name> (local)` or `profile: <name> (config)`,
+and `--json` adds a `profile` member. The Unity window and the desktop app show the name in the toolbar. They follow
+steps 2 to 5.
+
+```
+holysheet profile                                       list the profiles; * marks the active one and says why
+holysheet profile use <name>                            read this profile in this checkout
+holysheet profile use --none                            read the top-level sources, even when holysheet.json names a default
+holysheet profile add <name> --folder <id or url>       new local profile: the active sources, with the googleFolder source's folder replaced
+holysheet profile add <name> --spreadsheet <id or url>  the same, replacing the google source's spreadsheet
+holysheet profile remove <name>                         delete a local profile; if it was selected, the selection goes too
+```
+
+`profile add` copies everything else (`auth`, `snapshot`, `sheets`) and does not select the new profile. It needs
+exactly one source of the matching kind among the active sources. Otherwise write the profile into `holysheet.json`.
+There a profile is a complete source list, so `auth` and `snapshot` repeat:
+
+```jsonc
+"profile": "Dev",
+"profiles": {
+  "Dev": { "sources": [ { "type": "googleFolder", "folderId": "1Dev…", "auth": { … }, "snapshot": "Sheets/DriveSnapshot" } ] }
+}
+```
+
+Profile names use letters, digits, `-`, `_` and `.`, and each profile needs at least one source. The Settings pages
+show and save the top-level `sources` only, whichever profile is active.
+
+A service account cannot copy a spreadsheet that lives in a personal Drive: Google answers "Service Accounts do not
+have storage quota". Make the copy as a person in Drive (or with another tool), share it with the service account, and
+link it with `holysheet profile add`.
+
+## Push
+
+`holysheet push` writes the snapshot CSV files back into the Google spreadsheets they came from: edits made to the
+snapshot by hand, or brought in by a git merge.
+
+Each checkout records what Google held when it last synced a tab, under `.holysheet/local/base` (ignored by git). Every
+online read and every push updates that record. Push compares three grids per tab, ignoring trailing empty cells and
+trailing empty rows:
+
+| Snapshot vs record | Google vs record | Result |
+|---|---|---|
+| same | changed | Google's content goes into the snapshot; nothing is written (`pulled`) |
+| changed | same | the snapshot is written (`pushed`) |
+| changed | changed, all three of one size | cell by cell: a cell changed on one side takes that side; a cell changed on both sides to different values is a conflict |
+| changed | changed, sizes differ | conflict |
+| no record | differs from the snapshot | conflict |
+
+A snapshot equal to Google is in sync, whatever the record says. Size means the row count and the longest row.
+
+Any conflict, or any other error, stops the whole push before the first write. Each conflicting cell is named, up to
+20 per tab:
+
+```
+error: Quests / Quest
+  1 cell(s) changed in both the snapshot and Google since the last sync.
+  C5: last synced "3", snapshot "5", Google "4"
+  fix: Make the cells agree in the snapshot or in Google and push again, or pass --force to let the snapshot win.
+  conflict  Quests / Quest
+failed: 1 errors, 1 conflicts. Nothing was written to Google.
+```
+
+| Flag | Effect |
+|---|---|
+| `--dry-run` | Runs the same comparison and writes nothing: not to Google, not to the snapshot, not to the record. |
+| `--force` | The snapshot wins every conflict. Where the sizes differ or no record exists, the snapshot replaces the whole tab. |
+| `--profile <name>` | Pushes the sources of that profile. |
+
+What push writes:
+
+- Only the cells that differ from Google. Every other cell keeps its value and its format.
+- Text exactly as the snapshot holds it (`valueInputOption=RAW`): `007` stays `007`, and `2026-01-31` stays text
+  instead of becoming a date.
+- A snapshot CSV with no matching tab becomes a new tab. A tab that Google has and the snapshot lacks is left alone.
+- A tab whose grid is too small for the snapshot is grown first. Rows removed from the end of the snapshot become empty
+  cells; the tab keeps its size.
+- An `.xlsx` file in a Drive folder is skipped with a warning.
+- Afterwards the snapshot and the record hold the merged grid, so a tab where Google changed other cells changes in
+  the snapshot too. Commit the snapshot again.
+
+Push needs a credential that can write: a service account (or an `accessToken` or `command` credential) with the
+spreadsheet, or its folder, shared as an editor. An API key or a public link cannot write. Push asks for the
+`drive.readonly` and `spreadsheets` scopes; reads keep `spreadsheets.readonly`.
+
+An online `build`, `check` or `watch` used to overwrite the snapshot. It now stops when the snapshot holds cells that
+Google lacks, names them, and writes nothing. Run `holysheet push`, or pass `--discard-local` to take Google's content
+and drop the edits. A snapshot that only lags behind Google is updated as before, and so is a tab this checkout has no
+record of. The Unity window and the desktop app have neither push nor `--discard-local`; run them from a terminal.
+
+### Example: an experiment in a second checkout
+
+The checkout `game` reads one spreadsheet and commits its snapshot:
+
+```jsonc
+"sources": [
+  { "type": "google", "spreadsheetId": "ORIGINAL_ID",
+    "auth": { "type": "serviceAccount", "keyFile": "secrets/sa.json" },
+    "snapshot": "Sheets/Snapshot" }
+]
+```
+
+1. In `game`, build online, so that the snapshot and this checkout's record exist. Commit the snapshot and add a
+   second checkout.
+
+   ```bash
+   holysheet build
+   git add Sheets/Snapshot && git commit -m "Snapshot"
+   git worktree add ../game-exp -b exp
+   ```
+
+2. In Google Drive, copy the spreadsheet (**File → Make a copy**) and share the copy with the service account as an
+   editor. `git worktree` checks out tracked files only, so copy `secrets/sa.json` into `../game-exp` too.
+
+3. In `game-exp`, link the copy as a local profile and build from it. Edit the copy in Google, build again, and commit
+   the snapshot.
+
+   ```bash
+   cd ../game-exp
+   holysheet profile add exp --spreadsheet COPY_ID   # the copy's id or URL
+   holysheet profile use exp
+   holysheet build                                   # prints "profile: exp (local)"
+   git add Sheets/Snapshot && git commit -m "Experiment"
+   ```
+
+4. In `game`, merge and push. `game` has no profile, so push writes to `ORIGINAL_ID`. It compares the merged
+   snapshot with the record from step 1 and with the original as it is now.
+
+   ```bash
+   cd ../game
+   git merge exp
+   holysheet push --dry-run     # shows what would change, writes nothing
+   holysheet push
+   ```
+
+A `holysheet build` in `game` between the merge and the push stops with the error that the snapshot holds cells Google
+does not have. That is the guard above. Push first.
+
+With a `googleFolder` source, push lists the source's Drive folder and writes to the spreadsheets in it, matching each one to
+its snapshot folder by file name. A `workbooks.index` that came in with a merge does not change where push writes.
 
 ## Partial builds
 
@@ -410,14 +572,19 @@ holysheet build [--offline] [--label]   read the sources, write code and data
 holysheet build --only Item.xlsx        partial build: read only these again (see below)
 holysheet check                         read and validate only
 holysheet watch [--interval 30]         build on every change (Google sources are polled)
+holysheet push [--dry-run] [--force]    write snapshot edits back into Google Sheets (see Push)
+holysheet profile [use|add|remove]      list or choose the sources this checkout reads (see Profiles)
 holysheet diff <old> <new> [--json]     what changed between two manifests
 holysheet verify <dataDir>              hashes and signature of a data folder
 holysheet keygen [--write-config]       create a signing key pair
 holysheet info                          runtime, CSV backends, serializers
 ```
 
-`--json` gives machine-readable output on every command. Exit codes: `0` success, `1` sheet errors or failed
-verification, `2` bad command line, `3` the tool could not run. In CI without the .NET tool, Unity can build too:
+`--profile <name>` makes `build`, `check`, `watch` and `push` read that profile's sources. `--discard-local` lets an
+online `build`, `check` or `watch` replace snapshot edits that were not pushed.
+
+`--json` gives machine-readable output on every command. Exit codes: `0` success, `1` sheet errors, failed
+verification or a failed push, `2` bad command line, `3` the tool could not run. In CI without the .NET tool, Unity can build too:
 
 ```bash
 Unity -batchmode -quit -projectPath . -executeMethod HolySheet.Editor.HolySheetCommandLine.Build

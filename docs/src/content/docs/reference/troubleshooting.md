@@ -69,6 +69,49 @@ Google Sheets가 숫자에 천 단위 쉼표를 붙여 보여 주고 있고, 그
 
 모든 Google 소스에 **스냅샷 폴더**를 지정하고 온라인에서 한 번 빌드해 두면, 이후에는 CLI에서 `holysheet build --offline`으로 빌드할 수 있습니다. [오프라인으로 빌드하기](../../tools/google-sheets/#오프라인으로-빌드하기)
 
+### 온라인 빌드가 ‘cell(s) that Google does not have’로 멈춥니다
+
+스냅샷 CSV에 Google에 없는 셀이 있습니다. 스냅샷을 직접 고쳤거나, 다른 체크아웃의 스냅샷을 병합했을 때 생깁니다. 덮어쓰면 그 내용이 사라지므로 빌드가 아무것도 쓰지 않고 멈춘 것입니다.
+
+```text wrap
+  Quests / Quest: the snapshot file Quest.csv holds 1 cell(s) that Google does not have.
+  C5: snapshot "5", Google "3"
+```
+
+- 그 내용을 Google에 반영하려면 `holysheet push`를 실행한 뒤 다시 빌드합니다.
+- 그 내용을 버리려면 `holysheet build --discard-local`을 실행합니다. 읽은 탭의 스냅샷이 Google의 내용으로 바뀝니다.
+
+HolySheet 창이나 데스크톱 앱에서 이 오류가 나도 터미널에서 위 명령을 실행합니다. [온라인으로 읽다가 멈출 때](../../tools/push/#온라인으로-읽다가-멈출-때)
+
+### push가 ‘changed in both the snapshot and Google’로 멈춥니다
+
+마지막으로 Google과 맞춘 뒤, 스냅샷과 Google이 같은 셀을 서로 다른 값으로 바꿨습니다. push는 아무것도 쓰지 않았습니다.
+
+```text wrap
+  1 cell(s) changed in both the snapshot and Google since the last sync.
+  C5: last synced "3", snapshot "5", Google "4"
+```
+
+1. 메시지의 셀마다 어느 값이 맞는지 정합니다.
+2. 스냅샷이나 Google에서 그 셀을 같은 값으로 고치고 다시 push합니다. 스냅샷의 값이 모두 맞다면 `holysheet push --force`로 덮어씁니다.
+
+메시지가 다음과 같다면 이렇게 합니다.
+
+| 메시지 | 할 일 |
+| --- | --- |
+| `… and the tab's size differs, so cells cannot be matched …` | 양쪽이 바뀌었고 행이나 열의 수가 다릅니다. 한쪽의 행과 열을 다른 쪽에 맞추고 다시 push하거나, `--force`로 스냅샷을 씁니다. |
+| `No earlier sync of this tab is recorded in this checkout, …` | 이 체크아웃에 그 탭의 기록이 없습니다. `holysheet build --discard-local`로 Google의 내용을 먼저 받거나, 스냅샷이 맞다면 `--force`로 씁니다. |
+
+[충돌이 있으면 아무것도 쓰지 않습니다](../../tools/push/#충돌이-있으면-아무것도-쓰지-않습니다)
+
+### push가 스프레드시트에 쓰지 못합니다
+
+| 메시지 | 할 일 |
+| --- | --- |
+| `An API key cannot write to a spreadsheet.` | API 키로는 쓸 수 없습니다. 접근 방식을 **서비스 계정**으로 바꿉니다. |
+| `A link-shared spreadsheet cannot be written without credentials.` | 공개 링크로는 쓸 수 없습니다. 접근 방식을 **서비스 계정**으로 바꿉니다. |
+| `Google refused access to spreadsheet '…'` | 스프레드시트(또는 그 폴더)를 서비스 계정의 이메일 주소에 **편집자**로 공유합니다. |
+
 ## 게임 실행
 
 ### Android나 WebGL에서 테이블을 불러오지 못합니다

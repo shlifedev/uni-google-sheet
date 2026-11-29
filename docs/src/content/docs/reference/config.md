@@ -82,6 +82,36 @@ sidebar:
 
 `apiKey`에 키를 직접 적으면 `holysheet.json`에 그대로 저장되어 저장소에 올라갑니다. `apiKeyEnv`를 권합니다.
 
+## profile, profiles
+
+이름을 붙인 소스 목록입니다. 설정 페이지에는 나오지 않으므로 파일을 직접 고칩니다. [프로필](../../tools/profiles/)
+
+| 항목 | 기본값 | 설명 |
+| --- | --- | --- |
+| `profile` | 없음 | 기본으로 읽을 프로필의 이름. 없으면 맨 위 `sources`를 읽습니다. |
+| `profiles` | 없음 | 프로필 이름마다 `{ "sources": [ … ] }`. 항목은 위 `sources`와 같습니다. |
+
+```jsonc
+"profile": "Dev",
+"profiles": {
+  "Dev": { "sources": [ { "type": "googleFolder", … } ] }
+}
+```
+
+- 프로필의 `sources`는 맨 위 `sources`를 통째로 대신합니다. `auth`와 `snapshot`도 프로필 안에 다시 적습니다.
+- 프로필 이름에는 글자, 숫자, `-`, `_`, `.`만 씁니다.
+- 프로필마다 소스가 하나 이상 있어야 합니다.
+- `--profile` 옵션, 환경 변수 `HOLYSHEET_PROFILE`, 로컬 프로필 파일이 `profile`보다 먼저입니다. [어떤 프로필을 읽는지](../../tools/profiles/#어떤-프로필을-읽는지)
+
+### 로컬 프로필 파일
+
+`.holysheet/local/profiles.json`은 체크아웃마다 따로 두는 파일입니다. `holysheet profile use`, `add`, `remove`가 이 파일을 고칩니다. 폴더에 `*` 한 줄짜리 `.gitignore`가 함께 생기므로 git에 올라가지 않습니다.
+
+| 항목 | 설명 |
+| --- | --- |
+| `profile` | 이 체크아웃이 고른 프로필의 이름. `""`이면 `holysheet.json`의 `profile`이 있어도 맨 위 `sources`를 읽습니다. |
+| `profiles` | 이 체크아웃에만 있는 프로필. 모양은 `holysheet.json`의 `profiles`와 같고, 같은 이름이면 이쪽을 읽습니다. |
+
 ## output
 
 결과를 쓸 곳입니다. 설정 페이지의 **출력**에 해당합니다.
@@ -132,3 +162,8 @@ Unity에서 **holysheet.json 만들기**로 만들면 `code`는 `Assets/Game/Gen
 ## 파일에 저장되지 않는 설정
 
 창의 언어, **보기** 메뉴의 표 모양, 데스크톱 앱의 테마는 각자의 컴퓨터에 저장됩니다. Unity에서는 프로젝트의 `UserSettings` 폴더에 저장됩니다.
+
+체크아웃마다 다른 상태는 `.holysheet/local/`에 있고 git에 올라가지 않습니다.
+
+- `profiles.json`: 고른 프로필과 로컬 프로필. [로컬 프로필 파일](#로컬-프로필-파일)
+- `base/`: 탭마다 마지막으로 Google과 맞췄을 때의 내용. [push](../../tools/push/#push가-비교하는-세-가지)가 비교에 씁니다.
