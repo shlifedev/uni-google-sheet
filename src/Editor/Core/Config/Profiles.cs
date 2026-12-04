@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using HolySheet.Core.Sources;
 
 namespace HolySheet.Core.Config
 {
@@ -18,6 +19,21 @@ namespace HolySheet.Core.Config
         }
 
         public JsonObject Sections { get; }
+
+        internal JsonValue ToJsonValue()
+        {
+            JsonObject sections = Sections.Clone();
+            if (sections.GetArray(SourcesSection) is { } sources)
+            {
+                foreach (JsonValue source in sources)
+                {
+                    JsonObject? auth = source.AsObject?.GetObject("auth");
+                    if (auth?["oauthClient"] is { Kind: not JsonKind.Null } client)
+                        auth.Set("oauthClient", GoogleOAuthClient.Parse(client.ToJson(false)).ToJsonValue());
+                }
+            }
+            return sections.ToValue();
+        }
 
         public static ProfileConfig FromSources(IEnumerable<SourceConfig> sources) =>
             new(JsonValue.Object().Set(SourcesSection, HolySheetConfig.SourcesToJson(sources)));
@@ -76,7 +92,7 @@ namespace HolySheet.Core.Config
             JsonObject profiles = JsonValue.Object();
             foreach (KeyValuePair<string, ProfileConfig> profile in Profiles)
             {
-                profiles.Set(profile.Key, profile.Value.Sections.ToValue());
+                profiles.Set(profile.Key, profile.Value.ToJsonValue());
             }
 
             root.Set("profiles", profiles);
@@ -155,6 +171,8 @@ namespace HolySheet.Core.Config
 
         public ProfileConfig Profile { get; }
 
+        public ProfileReference Reference => new(IsLocal ? "local" : "shared", Name);
+
         public HolySheetConfig? Settings { get; }
 
         public string? Error { get; }
@@ -210,7 +228,7 @@ namespace HolySheet.Core.Config
                 return new ProfileChoice(null, false, ProfileSelectedBy.None, config);
             }
 
-            HolySheetConfig? settings = Read(config, name, profile!, out string? unreadable);
+            HolySheetConfig? settings = Read(config, local, new ProfileReference(isLocal ? "local" : "shared", name), out string? unreadable);
             if (settings == null)
             {
                 diagnostics.AddError("config", unreadable!, UnreadableHint);
@@ -244,22 +262,21 @@ namespace HolySheet.Core.Config
         public static ProfileListing List(HolySheetConfig config, LocalProfiles local) =>
             List(config, local, System.Environment.GetEnvironmentVariable(EnvironmentVariable));
 
-        public static ProfileListing List(HolySheetConfig config, LocalProfiles local, string? environment)
+        public static ProfileListing ListAll(HolySheetConfig config, LocalProfiles local) =>
+            List(config, local, System.Environment.GetEnvironmentVariable(EnvironmentVariable), includeShadowed: true);
+
+        public static ProfileListing List(HolySheetConfig config, LocalProfiles local, string? environment, bool includeShadowed = false)
         {
             var diagnostics = new DiagnosticBag();
             ProfileChoice choice = Choose(config, local, null, environment, diagnostics);
             string? error = diagnostics.Items.Count > 0 ? diagnostics.Items[0].Message : null;
             var entries = new List<ProfileEntry>();
-            foreach (string name in Names(config, local))
+            foreach (ProfileReference reference in ProfileInheritance.References(config, local).OrderBy(item => item.Name, StringComparer.Ordinal).ThenBy(item => item.Scope))
             {
-                bool isLocal = local.Profiles.TryGetValue(name, out ProfileConfig? profile);
-                if (!isLocal)
-                {
-                    profile = config.Profiles[name];
-                }
-
-                HolySheetConfig? settings = Read(config, name, profile!, out string? unreadable);
-                entries.Add(new ProfileEntry(name, isLocal, profile!, settings, unreadable));
+                if (!includeShadowed && !reference.IsLocal && local.Profiles.ContainsKey(reference.Name!)) continue;
+                ProfileConfig profile = ProfileInheritance.Get(config, local, reference);
+                HolySheetConfig? settings = Read(config, local, reference, out string? unreadable);
+                entries.Add(new ProfileEntry(reference.Name!, reference.IsLocal, profile, settings, unreadable));
             }
 
             return new ProfileListing(choice.Name, choice.SelectedBy, error, entries);
@@ -272,14 +289,13 @@ namespace HolySheet.Core.Config
                 return config;
             }
 
-            bool isLocal = local.Profiles.TryGetValue(name, out ProfileConfig? profile);
-            if (!isLocal && !config.Profiles.TryGetValue(name, out profile))
+            ProfileReference reference = ProfileInheritance.ReferenceOf(config, local, name);
+            if (!(reference.IsLocal ? local.Profiles : config.Profiles).ContainsKey(reference.Name!))
             {
-                diagnostics.AddError("config", $"The profile '{name}' does not exist. {Describe(config, local)}", "Pick one of the listed profiles.");
+                diagnostics.AddError("config", $"The profile '{reference.Name}' does not exist. {Describe(config, local)}", "Pick one of the listed profiles.");
                 return null;
             }
-
-            HolySheetConfig? settings = Read(config, name, profile!, out string? unreadable);
+            HolySheetConfig? settings = Read(config, local, reference, out string? unreadable);
             if (settings == null)
             {
                 diagnostics.AddError("config", unreadable!, UnreadableHint);
@@ -292,16 +308,19 @@ namespace HolySheet.Core.Config
 
         internal const string UnreadableHint = "Fix the profile's sections in holysheet.json or .holysheet/local/profiles.json, or remove the profile.";
 
-        internal static HolySheetConfig? Read(HolySheetConfig config, string name, ProfileConfig profile, out string? error)
+        internal static HolySheetConfig? Read(HolySheetConfig config, string name, ProfileConfig profile, out string? error) =>
+            Read(config, new LocalProfiles(), new ProfileReference("shared", name), out error);
+
+        internal static HolySheetConfig? Read(HolySheetConfig config, LocalProfiles local, ProfileReference reference, out string? error)
         {
             try
             {
                 error = null;
-                return config.ForProfile(profile);
+                return ProfileInheritance.Resolve(config, local, reference);
             }
             catch (JsonFormatException exception)
             {
-                error = $"The profile '{name}' cannot be read: {exception.Message}";
+                error = $"The profile '{reference.Name}' cannot be read: {exception.Message}";
                 return null;
             }
         }
@@ -348,6 +367,14 @@ namespace HolySheet.Core.Config
                 return true;
             }
 
+            ProfileReference target = ProfileInheritance.ReferenceOf(config, local, name);
+            if (target.Scope == "shared" && local.Profiles.ContainsKey(target.Name!))
+            {
+                diagnostics.AddError("config", $"The shared profile '{target.Name}' is shadowed by a local profile.", "Rename the local profile to use the shared profile directly.");
+                return false;
+            }
+            name = target.Name!;
+
             if (!ProfileSelection.Names(config, local).Contains(name))
             {
                 diagnostics.AddError("config", $"The profile '{name}' does not exist. {ProfileSelection.Describe(config, local)}", "Pick one of the listed profiles.");
@@ -380,12 +407,18 @@ namespace HolySheet.Core.Config
 
         public static bool Replace(HolySheetConfig config, LocalProfiles local, string name, HolySheetConfig settings, DiagnosticBag diagnostics)
         {
-            bool isLocal = local.Profiles.ContainsKey(name);
-            if (!isLocal && !config.Profiles.ContainsKey(name))
+            ProfileReference target = ProfileInheritance.ReferenceOf(config, local, name);
+            name = target.Name!;
+            bool isLocal = target.IsLocal;
+            if (!(isLocal ? local.Profiles : config.Profiles).TryGetValue(name, out ProfileConfig? existing))
             {
                 diagnostics.AddError("config", $"The profile '{name}' does not exist. {ProfileSelection.Describe(config, local)}", "Pick one of the listed profiles.");
                 return false;
             }
+
+            var reference = new ProfileReference(isLocal ? "local" : "shared", name);
+            if (ProfileInheritance.Get(config, local, reference).Sections[ProfileInheritance.ParentKey] != null)
+                return ProfileInheritance.UpdateSettings(config, local, reference, settings, diagnostics);
 
             ProfileConfig profile = ProfileConfig.FromSettings(settings);
             if (isLocal)
@@ -402,8 +435,10 @@ namespace HolySheet.Core.Config
 
         public static bool Rename(HolySheetConfig config, LocalProfiles local, string name, string newName, DiagnosticBag diagnostics)
         {
-            bool isLocal = local.Profiles.TryGetValue(name, out ProfileConfig? profile);
-            if (!isLocal && !config.Profiles.TryGetValue(name, out profile))
+            ProfileReference target = ProfileInheritance.ReferenceOf(config, local, name);
+            name = target.Name!;
+            bool isLocal = target.IsLocal;
+            if (!(isLocal ? local.Profiles : config.Profiles).TryGetValue(name, out ProfileConfig? existing))
             {
                 diagnostics.AddError("config", $"The profile '{name}' does not exist. {ProfileSelection.Describe(config, local)}", "Pick one of the listed profiles.");
                 return false;
@@ -416,8 +451,10 @@ namespace HolySheet.Core.Config
 
             SortedDictionary<string, ProfileConfig> store = isLocal ? local.Profiles : config.Profiles;
             store.Remove(name);
-            store[newName] = profile!;
-            if (local.Selected == name)
+            store[newName] = existing!;
+            ProfileInheritance.RenameReferences(config, local,
+                new ProfileReference(isLocal ? "local" : "shared", name), new ProfileReference(isLocal ? "local" : "shared", newName));
+            if (local.Selected == name && (isLocal || !local.Profiles.ContainsKey(name)))
             {
                 local.Selected = newName;
             }
@@ -455,14 +492,23 @@ namespace HolySheet.Core.Config
 
         public static bool Remove(HolySheetConfig config, LocalProfiles local, string name, DiagnosticBag diagnostics)
         {
-            bool wasLocal = local.Profiles.Remove(name);
-            if (!wasLocal && !config.Profiles.Remove(name))
+            ProfileReference reference = ProfileInheritance.ReferenceOf(config, local, name);
+            name = reference.Name!;
+            List<ProfileReference> children = ProfileInheritance.Children(config, local, reference).ToList();
+            if (children.Count > 0)
+            {
+                diagnostics.AddError("config", $"The profile '{name}' is inherited by {string.Join(", ", children.Select(child => child.Key))}.", "Change or detach the child profiles before removing their parent.");
+                return false;
+            }
+
+            bool wasLocal = reference.IsLocal;
+            if (!(wasLocal ? local.Profiles : config.Profiles).Remove(name))
             {
                 diagnostics.AddError("config", $"The profile '{name}' does not exist. {ProfileSelection.Describe(config, local)}", "Pick one of the listed profiles.");
                 return false;
             }
 
-            if (local.Selected == name)
+            if (local.Selected == name && (wasLocal || !local.Profiles.ContainsKey(name)))
             {
                 local.Selected = null;
             }

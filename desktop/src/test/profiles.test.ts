@@ -44,3 +44,30 @@ describe("canUseProfile", () => {
     expect(canUseProfile({ ...state("Dev", ["Dev", "Mine"]), selectedBy: "environment" }, "Mine", false)).toBe(false);
   });
 });
+
+describe("profile inheritance tree", () => {
+  it("keeps children beneath their scoped parent and hides collapsed descendants", async () => {
+    const { profileTree } = await import("../lib/profiles");
+    const profiles = state(null, ["Dev", "Child"]);
+    profiles.items[2].parent = { scope: "shared", name: "Dev" };
+    profiles.items.push({ ...item("Dev"), local: true, parent: { scope: "default" } });
+    expect(profileTree(profiles, new Set()).map(({ item, depth }) => [item.name, item.local, depth]))
+      .toEqual([[null, false, 0], ["Dev", true, 1], ["Dev", false, 1], ["Child", false, 2]]);
+    expect(profileTree(profiles, new Set(["shared:Dev"])).map(({ item }) => item.name)).toEqual([null, "Dev", "Dev"]);
+    expect(shownProfile(profiles, "shared:Dev").local).toBe(false);
+    expect(shownProfile(profiles, "local:Dev").local).toBe(true);
+  });
+
+  it("keeps cyclic and missing-parent entries visible for repair", async () => {
+    const { profileTree, isDescendant } = await import("../lib/profiles");
+    const profiles = state(null, ["A", "B", "Orphan"]);
+    profiles.items[1].parent = { scope: "shared", name: "B" };
+    profiles.items[2].parent = { scope: "shared", name: "A" };
+    profiles.items[3].parent = { scope: "shared", name: "Missing" };
+    const rows = profileTree(profiles, new Set());
+    expect(rows).toHaveLength(4);
+    expect(new Set(rows.map(({ item }) => item.name)).size).toBe(4);
+    expect(isDescendant(profiles, profiles.items[1], profiles.items[2])).toBe(true);
+    expect(isDescendant(profiles, profiles.items[1], profiles.items[3])).toBe(false);
+  });
+});

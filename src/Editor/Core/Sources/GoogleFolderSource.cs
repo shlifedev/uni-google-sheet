@@ -405,14 +405,14 @@ namespace HolySheet.Core.Sources
                         GoogleAuthType.ServiceAccount => $"Share the folder with the service account {_account ?? "(client_email in the key file)"} as a viewer.",
                         GoogleAuthType.ApiKey => "An API key only lists folders shared as 'Anyone with the link can view', and the Drive API must be enabled for the key's project.",
                         GoogleAuthType.AccessToken => "The access token is expired or lacks the drive.readonly scope.",
-                        GoogleAuthType.Custom or GoogleAuthType.Command => $"Share the folder with {_account ?? "the account these credentials belong to"} as a viewer, and check that the credentials are not expired.",
+                        GoogleAuthType.Custom or GoogleAuthType.Command or GoogleAuthType.OAuth => $"Share the folder with {_account ?? "the account these credentials belong to"} as a viewer, and check that the credentials are not expired.",
                         _ => "Configure an API key, a service account or an access token: a folder cannot be listed without one."
                     });
                 case HttpStatusCode.NotFound:
                     return new GoogleSourceException($"Google has no Drive folder or file '{id}' that these credentials can see (404).", source.Auth.Type switch
                     {
                         GoogleAuthType.ServiceAccount => $"Share the folder with the service account {_account ?? "(client_email in the key file)"} as a viewer, and check the id: drive.google.com/drive/folders/<id>.",
-                        GoogleAuthType.Custom or GoogleAuthType.Command when _account != null => $"Share the folder with {_account} as a viewer, and check the id: drive.google.com/drive/folders/<id>.",
+                        GoogleAuthType.Custom or GoogleAuthType.Command or GoogleAuthType.OAuth when _account != null => $"Share the folder with {_account} as a viewer, and check the id: drive.google.com/drive/folders/<id>.",
                         GoogleAuthType.ApiKey => "Share the folder as 'Anyone with the link can view', and check the id: drive.google.com/drive/folders/<id>.",
                         _ => "Check that the folder is shared with this account, and the id: drive.google.com/drive/folders/<id>."
                     });

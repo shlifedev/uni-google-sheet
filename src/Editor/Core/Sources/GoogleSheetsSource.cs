@@ -28,6 +28,8 @@ namespace HolySheet.Core.Sources
         public int MaxAttempts { get; set; } = 5;
 
         public Func<TimeSpan, CancellationToken, Task> Wait { get; set; } = Task.Delay;
+
+        internal GoogleOAuth? OAuth { get; set; }
     }
 
     internal class GoogleSourceException : Exception
@@ -597,7 +599,7 @@ namespace HolySheet.Core.Sources
                         GoogleAuthType.ServiceAccount => $"Share the spreadsheet with the service account {_account ?? "(client_email in the key file)"} as {role}.",
                         GoogleAuthType.ApiKey => "An API key only reads link-shared spreadsheets: share it as 'Anyone with the link can view', and check that the Sheets API is enabled for the key.",
                         GoogleAuthType.AccessToken => $"The access token is expired or lacks the scopes {ScopeNames.Replace(" ", " and ")}.",
-                        GoogleAuthType.Custom or GoogleAuthType.Command => $"Share the spreadsheet with {_account ?? "the account these credentials belong to"} as {role}, and check that the credentials are not expired.",
+                        GoogleAuthType.Custom or GoogleAuthType.Command or GoogleAuthType.OAuth => $"Share the spreadsheet with {_account ?? "the account these credentials belong to"} as {role}, and check that the credentials are not expired.",
                         _ => "Share the spreadsheet as 'Anyone with the link can view', or configure an API key or a service account."
                     });
                 case HttpStatusCode.NotFound:
@@ -641,6 +643,16 @@ namespace HolySheet.Core.Sources
                 case GoogleAuthType.Command:
                     return await FromCredentialAsync(client, await CredentialCommand.RunAsync(auth.Command, baseDirectory, cancellationToken).ConfigureAwait(false),
                         $"The key printed by '{auth.Command}'", cancellationToken).ConfigureAwait(false);
+                case GoogleAuthType.OAuth:
+                    try
+                    {
+                        GoogleCredential credential = await (_endpoints.OAuth ?? GoogleOAuth.Default).GetCredentialAsync(auth, baseDirectory, Scopes, cancellationToken).ConfigureAwait(false);
+                        return new ResolvedAuth(null, credential.AccessToken, credential.Account);
+                    }
+                    catch (Exception exception) when (exception is InvalidOperationException || exception is FormatException || exception is System.ComponentModel.Win32Exception)
+                    {
+                        throw new GoogleSourceException(exception.Message, "Open the source's Google account settings to configure the OAuth client and sign in.");
+                    }
                 default:
                     return new ResolvedAuth(null, null, null);
             }

@@ -1393,3 +1393,40 @@ select.field {
   gap: 6px;
   padding: 10px;
 }
+.google-oauth fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.google-oauth .oauth-json {
+  height: 110px;
+  max-height: 180px;
+  resize: vertical;
+}
+
+.google-oauth .oauth-account {
+  margin: 6px 0;
+}
+
+.google-oauth .button-row {
+  display: flex;
+  gap: 4px;
+  margin: 6px 0;
+  flex-wrap: wrap;
+}
+
+.profile-parent { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.profile-parent .field { width: 220px; }
+.profile-parent > .faint { flex-basis: 100%; }
+.override-field { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; }
+.override-toggle { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 11px; }
+.override-input { display: flex; align-items: center; gap: 6px; border: 0; margin: 0; padding: 0; min-width: 0; flex: 1; }
+.override-input:disabled { opacity: .6; }
+.inherited-note { font-size: 11px; white-space: nowrap; }
+.source-list-override { padding: 8px 14px; }
+.profile-twisty { border: 0; background: transparent; color: inherit; padding: 0; width: 16px; height: 18px; flex-shrink: 0; }
+.profile-twisty svg { width: 12px; height: 12px; }
+.profile-twisty.open svg { transform: rotate(90deg); }
+@media (max-width: 850px) { .inherited-note { display: none; } .override-field { flex-wrap: wrap; } }

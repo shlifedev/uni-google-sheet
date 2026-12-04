@@ -105,6 +105,9 @@ public sealed class RpcServer
             "project.close" => Sync(Project.Close()),
             "profile.use" => Sync(Project.UseProfile(Optional(parameters, "name"))),
             "profile.add" => Sync(Project.AddProfile(Optional(parameters, "name"), Bool(parameters, "local"), Optional(parameters, "from"))),
+            "profile.inherit" => Sync(Project.InheritProfile(Optional(parameters, "name"), Bool(parameters, "local"), parameters["parent"] as JsonObject ?? throw new RpcException(RpcException.InvalidParams, "parent must be an object."))),
+            "profile.parent" => Sync(Project.SetProfileParent(Required(parameters, "name"), parameters["parent"] == null ? null : parameters["parent"] as JsonObject ?? throw new RpcException(RpcException.InvalidParams, "parent must be an object or null."))),
+            "profile.override" => Sync(Project.SetProfileOverride(Required(parameters, "name"), Required(parameters, "path"), Bool(parameters, "enabled"))),
             "profile.rename" => Sync(Project.RenameProfile(Required(parameters, "name"), Required(parameters, "to"))),
             "profile.remove" => Sync(Project.RemoveProfile(Required(parameters, "name"))),
             "profile.save" => Sync(Project.SaveProfile(Optional(parameters, "name"), parameters["config"] as JsonObject ?? throw new RpcException(RpcException.InvalidParams, "'config' must be an object."))),
@@ -116,6 +119,11 @@ public sealed class RpcServer
             "source.locate" => Sync(Project.LocateSource(Required(parameters, "workbook"), Optional(parameters, "sheet"))),
             "problem.locate" => Sync(Project.LocateProblem(Required(parameters, "location"), Optional(parameters, "workbook"), Optional(parameters, "sheet"))),
             "path.toProject" => Sync(Project.ToProjectPath(Required(parameters, "path"))),
+            "googleOAuth.import" => Sync(Project.ImportGoogleClient(Optional(parameters, "json"), Optional(parameters, "path"), Optional(parameters, "clientId"))),
+            "googleOAuth.status" => Sync(Project.GoogleAccountStatus(OAuthSettings(parameters))),
+            "googleOAuth.signIn" => Wrap(Project.SignInGoogleAsync(OAuthSettings(parameters))),
+            "googleOAuth.cancel" => Sync(Project.CancelGoogleSignIn()),
+            "googleOAuth.signOut" => Wrap(Project.SignOutGoogleAsync(OAuthSettings(parameters))),
             "signing.createKeyPair" => Sync(Project.CreateKeyPair(Optional(parameters, "profile"))),
             "signing.ignoreKey" => Sync(Project.IgnoreKey(Optional(parameters, "profile"))),
             "signing.stop" => Sync(Project.StopSigning(Optional(parameters, "profile"))),
@@ -156,6 +164,9 @@ public sealed class RpcServer
 
     private static string Required(JsonObject parameters, string name) =>
         Optional(parameters, name) ?? throw new RpcException(RpcException.InvalidParams, $"'{name}' is required.");
+
+    private static JsonObject OAuthSettings(JsonObject parameters) => parameters["auth"] as JsonObject
+        ?? throw new RpcException(RpcException.InvalidParams, "'auth' must be an object.");
 
     private static string? Optional(JsonObject parameters, string name) =>
         parameters[name] is JsonValue value && value.TryGetValue(out string? text) ? text : null;

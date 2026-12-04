@@ -222,6 +222,8 @@ namespace HolySheet.Core.Config
 
         public JsonObject Set(string name, JsonObject value) => Set(name, JsonValue.FromObject(value));
 
+        public bool Remove(string name) => _members.RemoveAll(member => member.Key == name) > 0;
+
         public JsonValue ToValue() => JsonValue.FromObject(this);
 
         public JsonObject Clone()

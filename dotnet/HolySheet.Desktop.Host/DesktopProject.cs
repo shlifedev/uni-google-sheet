@@ -12,7 +12,7 @@ namespace HolySheet.Desktop.Host;
 
 public sealed record RunRecord(BuildResult Build, CommitReport? Commit, string? Failure, bool Committed, DateTimeOffset FinishedAt);
 
-public sealed class DesktopProject
+public sealed partial class DesktopProject
 {
     private readonly Action<string, JsonNode?> _notify;
     private readonly object _gate = new();
@@ -21,9 +21,10 @@ public sealed class DesktopProject
     private RunRecord? _last;
     private Task<JsonObject>? _running;
 
-    public DesktopProject(Action<string, JsonNode?> notify)
+    public DesktopProject(Action<string, JsonNode?> notify, GoogleOAuth? googleOAuth = null)
     {
         _notify = notify;
+        _googleOAuth = googleOAuth ?? GoogleOAuth.Default;
     }
 
     public string? Directory => _directory;
@@ -70,6 +71,7 @@ public sealed class DesktopProject
 
         lock (_gate)
         {
+            _googleSignIn?.Cancel();
             _directory = directory;
             _configName = configName;
             _last = null;
@@ -82,6 +84,7 @@ public sealed class DesktopProject
     {
         lock (_gate)
         {
+            _googleSignIn?.Cancel();
             _directory = null;
             _configName = HolySheetConfig.DefaultFileName;
             _last = null;
@@ -157,12 +160,13 @@ public sealed class DesktopProject
             loadError = exception.Message;
         }
 
-        ProfileListing listing = ProfileSelection.List(config, local);
-        var items = new List<JsonNode?> { ProfileItem(config, null, false, config, null) };
-        items.AddRange(listing.Entries.Select(entry => ProfileItem(config, entry.Name, entry.IsLocal, entry.Settings, entry.Error)));
+        ProfileListing listing = ProfileSelection.ListAll(config, local);
+        var items = new List<JsonNode?> { ProfileItem(config, null, false, config, null, null, false) };
+        items.AddRange(listing.Entries.Select(entry => ProfileItem(config, entry.Name, entry.IsLocal, entry.Settings, entry.Error, entry.Profile, !entry.IsLocal && local.Profiles.ContainsKey(entry.Name))));
         return new JsonObject
         {
             ["active"] = listing.Active,
+            ["activeKey"] = ProfileInheritance.ReferenceOf(config, local, listing.Active).Key,
             ["selectedBy"] = listing.SelectedBy switch
             {
                 ProfileSelectedBy.LocalFile => "localFile",
@@ -175,12 +179,20 @@ public sealed class DesktopProject
         };
     }
 
-    private static JsonObject ProfileItem(HolySheetConfig document, string? name, bool isLocal, HolySheetConfig? settings, string? error)
+    private static JsonObject ProfileItem(HolySheetConfig document, string? name, bool isLocal, HolySheetConfig? settings, string? error, ProfileConfig? definition, bool shadowed)
     {
+        ProfileReference? parent = null;
+        try { if (definition != null) parent = ProfileInheritance.Parent(definition); }
+        catch (JsonFormatException) { }
         string keyFile = settings == null ? "" : document.Resolve(settings.Signing.PrivateKeyFile ?? KeyPairWriter.DefaultFileName);
         return new JsonObject
         {
             ["name"] = name,
+            ["key"] = name == null ? "default" : (isLocal ? "local:" : "shared:") + name,
+            ["parent"] = parent == null ? null : JsonNode.Parse(parent.ToJson().ToValue().ToJson(false)),
+            ["inherited"] = definition?.Sections[ProfileInheritance.ParentKey] != null,
+            ["overrides"] = Json.Array(definition != null && settings != null ? ProfileInheritance.OverridePaths(definition, settings).Select(path => (JsonNode?)System.Text.Json.Nodes.JsonValue.Create(path)) : []),
+            ["shadowed"] = shadowed,
             ["local"] = isLocal,
             ["error"] = error,
             ["config"] = settings == null ? null : JsonNode.Parse(settings.ToSettingsJson()),
@@ -237,6 +249,26 @@ public sealed class DesktopProject
         state["profile"] = added;
         return state;
     }
+
+    public JsonObject InheritProfile(string? name, bool isLocal, JsonObject parent)
+    {
+        ProfileReference reference = ProfileReference.Parse(HolySheet.Core.Config.JsonValue.Parse(parent.ToJsonString()));
+        string? added = null;
+        JsonObject state = EditProfiles((config, local, diagnostics) =>
+        {
+            added = name ?? ProfileSelection.FreeName(config, local);
+            return ProfileInheritance.Create(config, local, added, isLocal, reference, diagnostics);
+        });
+        state["profile"] = added;
+        return state;
+    }
+
+    public JsonObject SetProfileParent(string name, JsonObject? parent) =>
+        EditProfiles((config, local, diagnostics) => ProfileInheritance.SetParent(config, local, ProfileInheritance.ReferenceOf(config, local, name),
+            parent == null ? null : ProfileReference.Parse(HolySheet.Core.Config.JsonValue.Parse(parent.ToJsonString())), diagnostics));
+
+    public JsonObject SetProfileOverride(string name, string path, bool enabled) =>
+        EditProfiles((config, local, diagnostics) => ProfileInheritance.SetOverride(config, local, ProfileInheritance.ReferenceOf(config, local, name), path, enabled, diagnostics));
 
     public JsonObject RenameProfile(string name, string to) =>
         EditProfiles((config, local, diagnostics) => ProfileEdits.Rename(config, local, name, to, diagnostics));
@@ -438,7 +470,7 @@ public sealed class DesktopProject
     {
         string? path = null;
         JsonObject state = EditProfiles((config, local, diagnostics) => EditSettings(config, local, profile, diagnostics,
-            settings => path = KeyPairWriter.CreateForConfig(settings, SigningKeys.FileNameFor(profile))));
+            settings => path = KeyPairWriter.CreateForConfig(settings, SigningKeys.FileNameFor(profile == null ? null : ProfileInheritance.ReferenceOf(config, local, profile).Name))));
         state["privateKeyFile"] = path;
         return state;
     }

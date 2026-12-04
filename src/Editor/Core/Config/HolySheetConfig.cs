@@ -30,7 +30,9 @@ namespace HolySheet.Core.Config
 
         Custom,
 
-        Command
+        Command,
+
+        OAuth
     }
 
     public sealed class GoogleAuthConfig
@@ -48,12 +50,20 @@ namespace HolySheet.Core.Config
         public string? Provider { get; set; }
 
         public string? Command { get; set; }
+
+        public GoogleOAuthClient? OAuthClient { get; set; }
+
+        public string? OAuthClientFile { get; set; }
+
+        public bool OAuthWriteAccess { get; set; }
     }
 
     public sealed record GoogleSheetRef(string Name, long Gid, int Rows = 0, int Columns = 0);
 
     public sealed class SourceConfig
     {
+        public string? Id { get; set; }
+
         public SourceType Type { get; set; }
 
         public string? Path { get; set; }
@@ -108,7 +118,10 @@ namespace HolySheet.Core.Config
                 KeyFile = Auth.KeyFile,
                 AccessTokenEnv = Auth.AccessTokenEnv,
                 Provider = Auth.Provider,
-                Command = Auth.Command
+                Command = Auth.Command,
+                OAuthClient = Auth.OAuthClient,
+                OAuthClientFile = Auth.OAuthClientFile,
+                OAuthWriteAccess = Auth.OAuthWriteAccess
             };
             copy.Sheets = new List<GoogleSheetRef>(Sheets);
             return copy;
@@ -236,8 +249,15 @@ namespace HolySheet.Core.Config
             CacheDirectory = settings.CacheDirectory;
         }
 
-        public HolySheetConfig ForProfile(ProfileConfig profile)
+        public HolySheetConfig ForProfile(ProfileConfig profile, LocalProfiles? local = null)
         {
+            if (profile.Sections[ProfileInheritance.ParentKey] != null)
+            {
+                local ??= new LocalProfiles();
+                ProfileReference? reference = ProfileInheritance.References(this, local).FirstOrDefault(item => ReferenceEquals(ProfileInheritance.Get(this, local, item), profile));
+                if (reference == null) throw new JsonFormatException("Resolve inherited profiles by their name and store through ProfileSelection.SettingsOf.");
+                return ProfileInheritance.Resolve(this, local, reference);
+            }
             JsonObject root = ToSections();
             foreach (string section in ProfileConfig.SectionNames)
             {
@@ -386,9 +406,12 @@ namespace HolySheet.Core.Config
 
         private static SourceConfig ParseSource(JsonObject source)
         {
+            if (source["id"] is { } id && (id.Kind != JsonKind.String || string.IsNullOrWhiteSpace(id.AsString)))
+                throw new JsonFormatException("A source id must be a nonempty string.");
             string typeText = (source.GetString("type") ?? "").Trim().ToLowerInvariant();
             var result = new SourceConfig
             {
+                Id = source.GetString("id"),
                 Type = typeText switch
                 {
                     "xlsx" or "excel" => SourceType.Xlsx,
@@ -415,7 +438,8 @@ namespace HolySheet.Core.Config
                     "accesstoken" => GoogleAuthType.AccessToken,
                     "custom" => GoogleAuthType.Custom,
                     "command" => GoogleAuthType.Command,
-                    _ => throw new JsonFormatException($"auth type \"{authType}\" is not one of \"public\", \"apiKey\", \"serviceAccount\", \"accessToken\", \"custom\", \"command\"")
+                    "oauth" => GoogleAuthType.OAuth,
+                    _ => throw new JsonFormatException($"auth type \"{authType}\" is not one of \"public\", \"apiKey\", \"serviceAccount\", \"accessToken\", \"custom\", \"command\", \"oauth\"")
                 };
                 result.Auth.ApiKey = auth.GetString("apiKey");
                 result.Auth.ApiKeyEnv = auth.GetString("apiKeyEnv");
@@ -423,6 +447,13 @@ namespace HolySheet.Core.Config
                 result.Auth.AccessTokenEnv = auth.GetString("accessTokenEnv");
                 result.Auth.Provider = auth.GetString("provider");
                 result.Auth.Command = auth.GetString("command");
+                result.Auth.OAuthClientFile = auth.GetString("oauthClientFile");
+                result.Auth.OAuthWriteAccess = auth.GetBoolean("oauthWriteAccess") ?? false;
+                if (auth["oauthClient"] is { Kind: not JsonKind.Null } oauthClient)
+                {
+                    try { result.Auth.OAuthClient = GoogleOAuthClient.Parse(oauthClient.ToJson(false)); }
+                    catch (FormatException exception) { throw new JsonFormatException(exception.Message); }
+                }
             }
 
             foreach (JsonValue item in source.GetArray("sheets") ?? Array.Empty<JsonValue>())
@@ -440,6 +471,7 @@ namespace HolySheet.Core.Config
             foreach (SourceConfig source in sources)
             {
                 JsonObject item = JsonValue.Object().Set("type", source.Type == SourceType.GoogleFolder ? "googleFolder" : source.Type.ToString().ToLowerInvariant());
+                if (source.Id != null) item.Set("id", source.Id);
                 if (source.IsRemote)
                 {
                     if (source.Type == SourceType.GoogleFolder)
@@ -463,6 +495,7 @@ namespace HolySheet.Core.Config
                         GoogleAuthType.AccessToken => "accessToken",
                         GoogleAuthType.Custom => "custom",
                         GoogleAuthType.Command => "command",
+                        GoogleAuthType.OAuth => "oauth",
                         _ => "public"
                     });
                     SetIfPresent(auth, "apiKey", source.Auth.ApiKey);
@@ -471,6 +504,9 @@ namespace HolySheet.Core.Config
                     SetIfPresent(auth, "accessTokenEnv", source.Auth.AccessTokenEnv);
                     SetIfPresent(auth, "provider", source.Auth.Provider);
                     SetIfPresent(auth, "command", source.Auth.Command);
+                    if (source.Auth.OAuthClient != null) auth.Set("oauthClient", source.Auth.OAuthClient.ToJsonValue());
+                    SetIfPresent(auth, "oauthClientFile", source.Auth.OAuthClientFile);
+                    if (source.Auth.OAuthWriteAccess) auth.Set("oauthWriteAccess", true);
                     item.Set("auth", auth);
                     if (source.Sheets.Count > 0)
                     {
@@ -546,7 +582,7 @@ namespace HolySheet.Core.Config
                 JsonObject profiles = JsonValue.Object();
                 foreach (KeyValuePair<string, ProfileConfig> profile in Profiles)
                 {
-                    profiles.Set(profile.Key, profile.Value.Sections.ToValue());
+                    profiles.Set(profile.Key, profile.Value.ToJsonValue());
                 }
 
                 root.Set("profiles", profiles);
@@ -618,6 +654,15 @@ namespace HolySheet.Core.Config
                     else if (source.Auth.Type == GoogleAuthType.Command && string.IsNullOrWhiteSpace(source.Auth.Command))
                     {
                         diagnostics.AddError(location, $"The source '{where}' gets its credentials from a command but has none.", "Set auth.command to a command that prints an access token, for example \"gcloud auth print-access-token\".");
+                    }
+                    else if (source.Auth.Type == GoogleAuthType.OAuth)
+                    {
+                        bool file = !string.IsNullOrWhiteSpace(source.Auth.OAuthClientFile);
+                        if (file == (source.Auth.OAuthClient != null))
+                        {
+                            diagnostics.AddError(location, $"The source '{where}' needs exactly one OAuth client configuration.",
+                                "Import the team's Desktop OAuth JSON, or reference its file in auth.oauthClientFile.");
+                        }
                     }
                 }
             }

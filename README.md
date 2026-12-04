@@ -299,7 +299,7 @@ about 0.5 s.
     { "type": "xlsx", "path": "Sheets" },
     { "type": "csv",  "path": "Sheets/Csv" },
     { "type": "google", "spreadsheetId": "1AbC…",
-      "auth": { "type": "serviceAccount", "keyFile": "secrets/sa.json" },   // or "public", "apiKey", "accessToken", "custom", "command"
+      "auth": { "type": "serviceAccount", "keyFile": "secrets/sa.json" },   // or "public", "apiKey", "accessToken", "custom", "command", "oauth"
       "snapshot": "Sheets/Snapshot" },                                       // saved CSV: diffs and --offline builds
     { "type": "googleFolder", "folderId": "1XyZ…",                          // every spreadsheet and .xlsx in a Drive folder
       "auth": { "type": "apiKey", "apiKeyEnv": "HOLYSHEET_GOOGLE_KEY" },
@@ -331,6 +331,7 @@ Two kinds of Google source, both added from the window (Settings → Sources →
 | `apiKey` | link-shared spreadsheets and folders; enable the Sheets and Drive APIs for the key | yes | yes |
 | `serviceAccount` | private files: share the spreadsheet or folder with the account's e-mail (`client_email`) as a viewer, or as an editor to [push](#push) | yes | yes |
 | `accessToken` | an OAuth token with the `drive.readonly` scope (push also needs `spreadsheets`), from an environment variable | yes | yes |
+| `oauth` | a desktop OAuth client from `auth.oauthClientFile`; sign in on each computer and enable `auth.oauthWriteAccess` for push | yes | yes |
 | `command` | credentials from a command (`"command": "gcloud auth print-access-token"`): it prints an access token, JSON with `access_token`, or a service account's JSON key | yes | yes |
 | `custom` | credentials from a C# class of your project (`"provider": "vault"`), Unity editor only | yes | yes |
 

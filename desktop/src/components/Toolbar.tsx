@@ -64,7 +64,7 @@ export function Toolbar() {
   const profileMenu = (element: HTMLElement) => {
     if (!profiles) return;
     showMenuBelow(element, [
-      ...profiles.items.map((item) => ({
+      ...profiles.items.filter((item) => !item.shadowed).map((item) => ({
         label: item.name ?? T("Default"),
         checked: item.name === profiles.active,
         disabled: fixed,

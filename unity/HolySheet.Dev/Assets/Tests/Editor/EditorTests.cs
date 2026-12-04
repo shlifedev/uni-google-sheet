@@ -655,8 +655,8 @@ namespace HolySheet.Dev.Tests
                 Assert.IsNotNull(root.Query<DropdownField>().ToList().FirstOrDefault(field => field.label == "Language"));
                 Assert.AreEqual("Profiles", root.Q<Label>(className: "holysheet-profiles__title").text);
                 Assert.IsNotNull(root.Q<Button>(className: "holysheet-profiles__add"));
-                ListView profileList = root.Q<ListView>();
-                Assert.AreEqual(1 + HolySheetProject.LoadConfig().Profiles.Count, profileList.itemsSource.Count, "Default first, then the shared profiles.");
+                TreeView profileList = root.Q<TreeView>();
+                Assert.AreEqual(1 + HolySheetProject.LoadConfig().Profiles.Count, profileList.GetTreeCount(), "Default first, then the shared profiles.");
                 Assert.AreEqual(0, profileList.selectedIndex, "The page opens with the active profile selected.");
                 Assert.AreEqual("Default", root.Q<Label>(className: "holysheet-detail__name").text);
                 Assert.AreEqual("The top level of holysheet.json. It is always there.", root.Q<Label>(className: "holysheet-detail__note").text);

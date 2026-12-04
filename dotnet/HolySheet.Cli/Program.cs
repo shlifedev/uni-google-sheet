@@ -732,7 +732,11 @@ internal static class Commands
         }
 
         var edit = new DiagnosticBag();
-        ProfileEdits.Remove(config, local, name, edit);
+        if (!ProfileEdits.Remove(config, local, name, edit))
+        {
+            foreach (Diagnostic diagnostic in edit.Items) console.Error(diagnostic.Message + " " + diagnostic.Hint);
+            return Program.ExitError;
+        }
         local.Save(config.BaseDirectory);
         console.Document(JsonValue.Object().Set("success", true).Set("profile", name));
         console.Info($"removed the local profile '{name}'");

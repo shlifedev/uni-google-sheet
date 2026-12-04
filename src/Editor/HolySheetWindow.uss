@@ -666,3 +666,18 @@
     max-width: 680px;
     margin: 8px 6px 0 6px;
 }
+.holysheet-oauth-json {
+    min-height: 100px;
+    max-height: 180px;
+}
+
+.holysheet-oauth-json .unity-text-field__input {
+    white-space: normal;
+}
+
+.holysheet-parent { padding: 8px 12px; border-bottom-width: 1px; border-bottom-color: var(--holysheet-line); }
+.holysheet-parent > Label { white-space: normal; opacity: 0.65; font-size: 11px; }
+.holysheet-override { flex-direction: row; align-items: center; margin-top: 2px; margin-bottom: 2px; }
+.holysheet-override__toggle { width: 88px; flex-shrink: 0; font-size: 11px; }
+.holysheet-override > .unity-base-field { flex-grow: 1; flex-shrink: 1; }
+.holysheet-profile-row--error { color: #dc887a; }

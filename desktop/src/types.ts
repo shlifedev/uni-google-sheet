@@ -52,7 +52,26 @@ export interface AppInfo {
 }
 
 export type SourceType = "xlsx" | "csv" | "google" | "googleFolder";
-export type AuthType = "public" | "apiKey" | "serviceAccount" | "accessToken" | "custom" | "command";
+export type AuthType = "public" | "apiKey" | "serviceAccount" | "accessToken" | "custom" | "command" | "oauth";
+
+export interface GoogleOAuthClientConfig {
+  installed: {
+    client_id: string;
+    client_secret?: string;
+    project_id?: string;
+    auth_uri?: string;
+    token_uri?: string;
+    auth_provider_x509_cert_url?: string;
+    redirect_uris?: string[];
+  };
+}
+
+export interface GoogleAccountStatus {
+  clientId: string;
+  account: string | null;
+  signedIn: boolean;
+  canWrite: boolean;
+}
 
 export interface AuthConfig {
   type: AuthType;
@@ -62,6 +81,9 @@ export interface AuthConfig {
   accessTokenEnv?: string;
   provider?: string;
   command?: string;
+  oauthClient?: GoogleOAuthClientConfig;
+  oauthClientFile?: string;
+  oauthWriteAccess?: boolean;
 }
 
 export interface SheetRef {
@@ -70,6 +92,7 @@ export interface SheetRef {
 }
 
 export interface SourceConfig {
+  id?: string;
   type: SourceType;
   path?: string;
   spreadsheetId?: string;
@@ -98,7 +121,14 @@ export interface SourceState {
   snapshotResolved: string | null;
 }
 
+export type ProfileReference = { scope: "default" } | { scope: "shared" | "local"; name: string };
+
 export interface ProfileItem {
+  key?: string;
+  parent?: ProfileReference | null;
+  inherited?: boolean;
+  overrides?: string[];
+  shadowed?: boolean;
   name: string | null;
   local: boolean;
   error: string | null;
@@ -109,6 +139,7 @@ export interface ProfileItem {
 }
 
 export interface ProfilesState {
+  activeKey?: string;
   active: string | null;
   selectedBy: "none" | "localFile" | "configDefault" | "environment";
   error: string | null;

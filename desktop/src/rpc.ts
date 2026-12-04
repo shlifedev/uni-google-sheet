@@ -1,7 +1,11 @@
+import type { ProfileReference } from "./types";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppInfo,
+  AuthConfig,
+  GoogleAccountStatus,
+  GoogleOAuthClientConfig,
   Located,
   Preview,
   ProjectState,
@@ -42,8 +46,11 @@ export const rpc = {
   state: () => call<ProjectState>("project.state"),
   init: (dir: string, sample: boolean, unity?: boolean) => call<ProjectState>("project.init", { dir, sample, unity }),
   close: () => call<ProjectState>("project.close"),
-  useProfile: (name: string | null) => call<ProjectState>("profile.use", { name }),
+  useProfile: (name: string | null) => call<ProjectState>("profile.use", { name: name === "default" ? null : name }),
   addProfile: (name: string | null, local: boolean, from: string | null) => call<ProjectState>("profile.add", { name, local, from }),
+  inheritProfile: (local: boolean, parent: ProfileReference) => call<ProjectState>("profile.inherit", { local, parent }),
+  setProfileParent: (name: string, parent: ProfileReference | null) => call<ProjectState>("profile.parent", { name, parent }),
+  setProfileOverride: (name: string, path: string, enabled: boolean) => call<ProjectState>("profile.override", { name, path, enabled }),
   renameProfile: (name: string, to: string) => call<ProjectState>("profile.rename", { name, to }),
   removeProfile: (name: string) => call<ProjectState>("profile.remove", { name }),
   saveProfile: (name: string | null, config: HolySheetConfig) => call<ProjectState>("profile.save", { name, config }),
@@ -56,6 +63,11 @@ export const rpc = {
   locateProblem: (location: string, workbook?: string, sheet?: string) =>
     call<Located>("problem.locate", { location, workbook: workbook ?? null, sheet: sheet ?? null }),
   toProjectPath: (path: string) => call<{ path: string; inside: boolean }>("path.toProject", { path }),
+  importGoogleClient: (input: { clientId: string } | { json: string } | { path: string }) => call<{ client: GoogleOAuthClientConfig }>("googleOAuth.import", input),
+  googleAccountStatus: (auth: AuthConfig) => call<GoogleAccountStatus>("googleOAuth.status", { auth }),
+  signInGoogle: (auth: AuthConfig) => call<GoogleAccountStatus>("googleOAuth.signIn", { auth }),
+  signOutGoogle: (auth: AuthConfig) => call<GoogleAccountStatus>("googleOAuth.signOut", { auth }),
+  cancelGoogleSignIn: () => call<Record<string, never>>("googleOAuth.cancel"),
   createKeyPair: (profile: string | null) => call<ProjectState>("signing.createKeyPair", { profile }),
   ignoreKey: (profile: string | null) => call<ProjectState>("signing.ignoreKey", { profile }),
   stopSigning: (profile: string | null) => call<ProjectState>("signing.stop", { profile }),

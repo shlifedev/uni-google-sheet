@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "../store";
 import { rpc } from "../rpc";
@@ -6,18 +6,21 @@ import { F, T, systemLanguage, type Language } from "../i18n";
 import { openTarget, reveal } from "../lib/actions";
 import type { Theme } from "../lib/settings";
 import { csvBackends, edit, extractGoogleId, formatTabs, headerLayouts, optional, parseTabs } from "../lib/config";
-import { canUseProfile, shownProfile } from "../lib/profiles";
-import type { AuthType, SourceConfig, SourceState, HolySheetConfig, ProfileItem, ProfilesState, ProjectState, VerifyReport } from "../types";
+import { activeProfileKey, canUseProfile, profileKey, profileReference, shownProfile } from "../lib/profiles";
+import type { AuthType, SourceConfig, SourceState, HolySheetConfig, ProfileItem, ProjectState, VerifyReport } from "../types";
 import { NodeIcon, Chevron, CloseIcon, PlusIcon } from "./Icons";
 import { showMenuBelow } from "./Menu";
+import { OverrideContext, OverrideField, ParentSelector, SourcePathContext } from "./ProfileInheritance";
+import { ProfileTree } from "./ProfileTree";
+import { GoogleOAuthSettings } from "./GoogleOAuthSettings";
 
 type Browse = "file" | "folder" | "workbookOrFolder" | "keyFile";
 
-function Row({ label, help, children }: { label: string; help?: string; children: React.ReactNode }) {
+function Row({ label, help, field, children }: { label: string; help?: string; field?: string; children: React.ReactNode }) {
   return (
     <div className="form-row" title={help}>
       <label>{label}</label>
-      <div className="controls">{children}</div>
+      <div className="controls"><OverrideField field={field}>{children}</OverrideField></div>
     </div>
   );
 }
@@ -144,7 +147,7 @@ export function SettingsPage() {
   const [focusName, setFocusName] = useState(false);
   const profiles = project?.profiles;
   const shown = profiles ? shownProfile(profiles, selectedProfile) : null;
-  const shownName = shown?.name;
+  const shownName = shown?.key ?? shown?.name;
 
   useEffect(() => {
     setReport(null);
@@ -153,8 +156,8 @@ export function SettingsPage() {
 
   if (!project?.config || !profiles || !shown) return null;
   const config = shown.config;
-  const name = shown.name;
-  const active = name === profiles.active;
+  const name = shown.name === null ? null : profileKey(shown);
+  const active = profileKey(shown) === activeProfileKey(profiles);
   const canUse = canUseProfile(profiles, name, running);
 
   const save = (change: (next: HolySheetConfig) => void) => {
@@ -171,8 +174,8 @@ export function SettingsPage() {
     }
   };
 
-  const add = async (local: boolean) => {
-    const state = await manage(() => rpc.addProfile(null, local, name));
+  const add = async (local: boolean, inherit: boolean) => {
+    const state = await manage(() => inherit ? rpc.inheritProfile(local, profileReference(shown)) : rpc.addProfile(null, local, name));
     if (!state) return;
     applyState(state, state.profile);
     setFocusName(true);
@@ -182,13 +185,13 @@ export function SettingsPage() {
     if (name === null) return false;
     const state = await manage(() => rpc.renameProfile(name, to));
     if (!state) return false;
-    applyState(state, to);
+    applyState(state, `${shown.local ? "local" : "shared"}:${to}`);
     return true;
   };
 
   const remove = async () => {
     if (name === null) return;
-    const confirmed = await ask(F("Remove the profile '{0}'? Its settings are removed with it.", name), {
+    const confirmed = await ask(F("Remove the profile '{0}'? Its settings are removed with it.", shown.name ?? ""), {
       title: "HolySheet",
       okLabel: T("Remove"),
       cancelLabel: T("Cancel"),
@@ -231,8 +234,11 @@ export function SettingsPage() {
   ];
 
   return (
+    <OverrideContext.Provider value={{ item: shown, toggle: (path, enabled) => {
+      if (name) void manage(() => rpc.setProfileOverride(name, path, enabled)).then((state) => { if (state) applyState(state); });
+    } }}>
     <div className="settings">
-      <ProfileList profiles={profiles} shown={shown} onAdd={(local) => void add(local)} />
+      <ProfileTree profiles={profiles} shown={shown} onAdd={(local, inherit) => void add(local, inherit)} />
       <div className="profile-detail">
         <ProfileHeader
           key={name ?? ""}
@@ -245,6 +251,7 @@ export function SettingsPage() {
           onUse={() => void useProfile(name)}
           onRemove={() => void remove()}
         />
+        <ParentSelector item={shown} profiles={profiles} manage={(action) => { void manage(action).then((state) => { if (state) applyState(state); }); }} />
         {profileError && <div className="error-text selectable profile-error">{profileError}</div>}
         <div className="settings-scroll">
           <div className="settings-inner">
@@ -317,6 +324,7 @@ export function SettingsPage() {
         </div>
       </div>
     </div>
+    </OverrideContext.Provider>
   );
 }
 
@@ -324,65 +332,6 @@ function fileName(path: string | undefined): string {
   return (path ?? "").split(/[/\\]/).pop() ?? "";
 }
 
-function ProfileList({ profiles, shown, onAdd }: { profiles: ProfilesState; shown: ProfileItem; onAdd: (local: boolean) => void }) {
-  const { selectProfile, useProfile, running } = useApp();
-  const addMenu = (element: HTMLElement) =>
-    showMenuBelow(element, [
-      { label: T("Shared (holysheet.json)"), action: () => onAdd(false) },
-      { label: T("Local (not in git)"), action: () => onAdd(true) },
-    ]);
-  const move = (offset: number) => {
-    const index = profiles.items.findIndex((item) => item.name === shown.name);
-    const next = profiles.items[Math.max(0, Math.min(profiles.items.length - 1, index + offset))];
-    if (next) selectProfile(next.name);
-  };
-
-  return (
-    <div className="profile-pane">
-      <div className="profile-pane-head">
-        <span className="title" title={T("A profile is a whole set of settings. Builds read the one picked in the toolbar.")}>
-          {T("Profiles")}
-        </span>
-        <button
-          className="icon-button"
-          aria-label={T("Add profile")}
-          title={T("A new profile starts as a copy of the selected one.")}
-          onClick={(event) => addMenu(event.currentTarget)}
-        >
-          <PlusIcon />
-        </button>
-      </div>
-      <div
-        className="profile-list"
-        role="listbox"
-        tabIndex={0}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          event.preventDefault();
-          move(event.key === "ArrowDown" ? 1 : -1);
-        }}
-      >
-        {profiles.items.map((item) => (
-          <div
-            key={item.name ?? ""}
-            role="option"
-            aria-selected={item.name === shown.name}
-            className={`profile-row ${item.name === shown.name ? "selected" : ""}`}
-            title={T("Double-click to use this profile.")}
-            onClick={() => selectProfile(item.name)}
-            onDoubleClick={() => {
-              if (canUseProfile(profiles, item.name, running)) void useProfile(item.name);
-            }}
-          >
-            <span className="name ellipsis">{item.name ?? T("Default")}</span>
-            {item.local && <span className="badge" title={T("Kept in .holysheet/local, which git ignores. Only this checkout has it.")}>{T("Local")}</span>}
-            {item.name === profiles.active && <span className="badge accent">{T("Active")}</span>}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 function ProfileHeader({
   item,
@@ -498,30 +447,31 @@ function ProfileSections({
   return (
     <>
       <Section id="sources" title={T("Sources")} open={true}>
+        {item.inherited && <div className="source-list-override"><OverrideField field="sources">{T("Whole source list")}</OverrideField></div>}
         <SourceEditor sources={config.sources} states={item.sources} onEdit={(change) => save((next) => change(next.sources))} />
       </Section>
 
       <Section id="output" title={T("Output")} open={true}>
         <div className="panel">
-          <Row label={T("Code")} help={T("Generated .g.cs files. Keep it under Assets so Unity compiles them.")}>
+          <Row field="output/code" label={T("Code")} help={T("Generated .g.cs files. Keep it under Assets so Unity compiles them.")}>
             <PathField value={config.output.code} browse="folder" onCommit={(value) => save((next) => (next.output.code = value))} />
           </Row>
-          <Row label={T("Data")} help={T(".bytes files and the manifest. Under StreamingAssets they stay plain files that can be watched and patched.")}>
+          <Row field="output/data" label={T("Data")} help={T(".bytes files and the manifest. Under StreamingAssets they stay plain files that can be watched and patched.")}>
             <PathField value={config.output.data} browse="folder" onCommit={(value) => save((next) => (next.output.data = value))} />
           </Row>
-          <Row label={T("Transformed CSV")} help={T("Optional. Each table as CSV after the sheet rules, for review.")}>
+          <Row field="output/csv" label={T("Transformed CSV")} help={T("Optional. Each table as CSV after the sheet rules, for review.")}>
             <PathField value={config.output.csv ?? ""} browse="folder" onCommit={(value) => save((next) => (next.output.csv = optional(value)))} />
           </Row>
-          <Row label={T("Write schema file")} help={T("tables.schema.json next to the data, for tools without generated code.")}>
+          <Row field="output/schema" label={T("Write schema file")} help={T("tables.schema.json next to the data, for tools without generated code.")}>
             <Check checked={config.output.schema} onChange={(value) => save((next) => (next.output.schema = value))} />
           </Row>
-          <Row label={T("Namespace")}>
+          <Row field="codegen/namespace" label={T("Namespace")}>
             <TextField value={config.codegen.namespace} onCommit={(value) => save((next) => (next.codegen.namespace = value))} mono />
           </Row>
-          <Row label={T("Tables class")} help={T("The class that holds every table: Load, LoadAsync, Watch.")}>
+          <Row field="codegen/tablesClass" label={T("Tables class")} help={T("The class that holds every table: Load, LoadAsync, Watch.")}>
             <TextField value={config.codegen.tablesClass} onCommit={(value) => save((next) => (next.codegen.tablesClass = value))} mono />
           </Row>
-          <Row label={T("Serializer")} help={T("memorypack: fastest to load, C# only.\nmessagepack: readable from other languages.")}>
+          <Row field="codegen/serializer" label={T("Serializer")} help={T("memorypack: fastest to load, C# only.\nmessagepack: readable from other languages.")}>
             <Select
               value={config.codegen.serializer}
               options={serializers.map((name) => ({ value: name, label: name }))}
@@ -533,7 +483,7 @@ function ProfileSections({
 
       <Section id="build" title={T("Sheet and build options")} open={false}>
         <div className="panel">
-          <Row label={T("Header rows")} help={T("What the header rows of a table sheet hold, top to bottom. Data starts on the next row.")}>
+          <Row field="sheet/header" label={T("Header rows")} help={T("What the header rows of a table sheet hold, top to bottom. Data starts on the next row.")}>
             <Select
               value={header}
               options={layouts.map((label) => ({ value: label, label }))}
@@ -543,7 +493,7 @@ function ProfileSections({
               }}
             />
           </Row>
-          <Row label={T("Array separator")} help={T("Separates array elements in one cell. [a, b] is accepted too.")}>
+          <Row field="sheet/arraySeparator" label={T("Array separator")} help={T("Separates array elements in one cell. [a, b] is accepted too.")}>
             <div style={{ width: 60 }}>
               <TextField
                 value={config.sheet.arraySeparator}
@@ -552,17 +502,17 @@ function ProfileSections({
               />
             </div>
           </Row>
-          <Row label={T("CSV reader")} help={sepNote ?? T("auto and builtin use the built-in reader; sep uses Sep. Same results.")}>
+          <Row field="csv/backend" label={T("CSV reader")} help={sepNote ?? T("auto and builtin use the built-in reader; sep uses Sep. Same results.")}>
             <Select
               value={config.csv?.backend ?? "auto"}
               options={csvBackends.map((name) => ({ value: name, label: name }))}
               onChange={(value) => save((next) => (next.csv = { backend: value }))}
             />
           </Row>
-          <Row label={T("Parallel")} help={T("Convert and encode tables on several threads. The output is the same either way.")}>
+          <Row field="build/parallel" label={T("Parallel")} help={T("Convert and encode tables on several threads. The output is the same either way.")}>
             <Check checked={config.build?.parallel ?? true} onChange={(value) => save((next) => (next.build = { ...next.build, parallel: value }))} />
           </Row>
-          <Row label={T("Build label")} help={T("Optional text written to the manifest, such as a version.")}>
+          <Row field="build/label" label={T("Build label")} help={T("Optional text written to the manifest, such as a version.")}>
             <TextField value={config.build?.label ?? ""} onCommit={(value) => save((next) => (next.build = { ...next.build, label: optional(value) }))} />
           </Row>
         </div>
@@ -571,11 +521,11 @@ function ProfileSections({
       <Section id="signing" title={signed ? T("Signing (signed builds)") : T("Signing (unsigned builds)")} open={false}>
         <div className="panel">
           {signed && (
-            <Row label={T("Public key")} help={T("Baked into the generated code. Safe to ship.")}>
+            <Row field="signing/publicKey" label={T("Public key")} help={T("Baked into the generated code. Safe to ship.")}>
               <TextField value={config.signing?.publicKey ?? ""} onCommit={() => undefined} readOnly mono />
             </Row>
           )}
-          <Row label={T("Private key file")} help={T("Signs the manifest. Keep it out of version control.")}>
+          <Row field="signing/privateKeyFile" label={T("Private key file")} help={T("Signs the manifest. Keep it out of version control.")}>
             <PathField
               value={config.signing?.privateKeyFile ?? ""}
               browse="file"
@@ -599,7 +549,7 @@ function ProfileSections({
               </div>
             </div>
           )}
-          <Row label={T("Private key variable")} help={T("Environment variable with the private key text, for CI. Wins over the file.")}>
+          <Row field="signing/privateKeyEnv" label={T("Private key variable")} help={T("Environment variable with the private key text, for CI. Wins over the file.")}>
             <TextField
               value={config.signing?.privateKeyEnv ?? ""}
               onCommit={(value) => save((next) => (next.signing = { ...next.signing, privateKeyEnv: optional(value) }))}
@@ -648,19 +598,21 @@ function SourceEditor({
   states: SourceState[];
   onEdit: (change: (list: SourceConfig[]) => void) => void;
 }) {
+  const context = useContext(OverrideContext);
+  const structure = !context?.item.inherited || context.item.overrides?.includes("sources");
   return (
     <>
       {sources.map((source, index) => (
-        <SourceCard
-          key={index}
+        <SourcePathContext.Provider key={source.id ?? index} value={`sources/${index}`}><SourceCard
+          allowStructure={!!structure}
           source={source}
           state={states[index]}
           onChange={(change) => onEdit((list) => change(list[index]))}
           onRemove={() => onEdit((list) => void list.splice(index, 1))}
-        />
+        /></SourcePathContext.Provider>
       ))}
       {sources.length === 0 && <div className="warning-text profile-warning">{T("This profile has no source. A build that reads it fails.")}</div>}
-      <button className="button" onClick={(event) => addSourceMenu(event.currentTarget, (source) => onEdit((list) => void list.push(source)))}>
+      <button className="button" disabled={!structure} onClick={(event) => addSourceMenu(event.currentTarget, (source) => onEdit((list) => void list.push(source)))}>
         <PlusIcon /> {T("Add source")}
       </button>
     </>
@@ -681,7 +633,7 @@ function VerifyResult({ report }: { report: VerifyReport }) {
   );
 }
 
-const authTypes: AuthType[] = ["public", "apiKey", "serviceAccount", "accessToken", "custom", "command"];
+const authTypes: AuthType[] = ["public", "apiKey", "serviceAccount", "accessToken", "custom", "command", "oauth"];
 
 function authName(type: AuthType): string {
   switch (type) {
@@ -697,16 +649,20 @@ function authName(type: AuthType): string {
       return T("Custom provider");
     case "command":
       return T("Command");
+    case "oauth":
+      return T("Google account");
   }
 }
 
 function SourceCard({
   source,
+  allowStructure,
   state,
   onChange,
   onRemove,
 }: {
   source: SourceConfig;
+  allowStructure: boolean;
   state: SourceState | undefined;
   onChange: (change: (source: SourceConfig) => void) => void;
   onRemove: () => void;
@@ -736,14 +692,14 @@ function SourceCard({
             {T("Open")}
           </button>
         )}
-        <button className="icon-button" title={T("Remove this source")} onClick={onRemove}>
+        <button className="icon-button" title={T("Remove this source")} disabled={!allowStructure} onClick={onRemove}>
           <CloseIcon />
         </button>
       </div>
 
       {!remote && (
         <>
-          <Row
+          <Row field="path"
             label={source.type === "csv" ? T("Folder") : T("File or folder")}
             help={source.type === "csv" ? T("A folder of .csv files. Each file is a sheet.") : T("An .xlsx file, or a folder whose .xlsx files are all read.")}
           >
@@ -768,7 +724,7 @@ function SourceCard({
       {remote && (
         <>
           {folder ? (
-            <Row
+            <Row field="folderId"
               label={T("Folder")}
               help={T(
                 "The id from drive.google.com/drive/folders/<id>, or paste the whole URL. Every Google spreadsheet and .xlsx file directly in the folder is read; names starting with # are skipped.",
@@ -777,42 +733,42 @@ function SourceCard({
               <TextField value={source.folderId ?? ""} onCommit={(value) => onChange((next) => (next.folderId = extractGoogleId(value)))} mono />
             </Row>
           ) : (
-            <Row label={T("Spreadsheet")} help={T("The id from the URL, or paste the whole URL.")}>
+            <Row field="spreadsheetId" label={T("Spreadsheet")} help={T("The id from the URL, or paste the whole URL.")}>
               <TextField value={source.spreadsheetId ?? ""} onCommit={(value) => onChange((next) => (next.spreadsheetId = extractGoogleId(value)))} mono />
             </Row>
           )}
-          <Row
+          <Row field="auth/type"
             label={T("Access")}
             help={T("Public link and API key read spreadsheets shared as 'anyone with the link'. A service account reads private ones shared with its e-mail.")}
           >
             <Select
               value={auth.type}
               options={authTypes.map((type) => ({ value: type, label: authName(type) }))}
-              onChange={(value) => setAuth((next) => (next.type = value as AuthType))}
+              onChange={(value) => { const type = authTypes.find((candidate) => candidate === value); if (type) onChange((next) => { next.auth = { type }; }); }}
             />
           </Row>
           {auth.type === "apiKey" && (
             <>
-              <Row label={T("Key variable")} help={T("Environment variable that holds the API key.")}>
+              <Row field="auth/apiKeyEnv" label={T("Key variable")} help={T("Environment variable that holds the API key.")}>
                 <TextField value={auth.apiKeyEnv ?? ""} onCommit={(value) => setAuth((next) => (next.apiKeyEnv = optional(value)))} mono />
               </Row>
-              <Row label={T("Key")} help={T("Or the key itself. Saved to holysheet.json as plain text.")}>
+              <Row field="auth/apiKey" label={T("Key")} help={T("Or the key itself. Saved to holysheet.json as plain text.")}>
                 <TextField value={auth.apiKey ?? ""} onCommit={(value) => setAuth((next) => (next.apiKey = optional(value)))} password />
               </Row>
             </>
           )}
           {auth.type === "serviceAccount" && (
-            <Row label={T("Key file")} help={T("The service account's JSON key. Keep it out of version control.")}>
+            <Row field="auth/keyFile" label={T("Key file")} help={T("The service account's JSON key. Keep it out of version control.")}>
               <PathField value={auth.keyFile ?? ""} browse="keyFile" onCommit={(value) => setAuth((next) => (next.keyFile = optional(value)))} />
             </Row>
           )}
           {auth.type === "accessToken" && (
-            <Row label={T("Token variable")} help={T("Environment variable that holds an OAuth access token.")}>
+            <Row field="auth/accessTokenEnv" label={T("Token variable")} help={T("Environment variable that holds an OAuth access token.")}>
               <TextField value={auth.accessTokenEnv ?? ""} onCommit={(value) => setAuth((next) => (next.accessTokenEnv = optional(value)))} mono />
             </Row>
           )}
           {auth.type === "command" && (
-            <Row
+            <Row field="auth/command"
               label={T("Command")}
               help={T(
                 "Runs in the project folder; what it prints is used: an access token, JSON with access_token, or a service account's JSON key. Works in the CLI and CI too.",
@@ -821,15 +777,16 @@ function SourceCard({
               <TextField value={auth.command ?? ""} onCommit={(value) => setAuth((next) => (next.command = optional(value)))} mono />
             </Row>
           )}
+          {auth.type === "oauth" && <GoogleOAuthSettings auth={auth} onChange={setAuth} />}
           {auth.type === "custom" && (
             <>
-              <Row label={T("Provider")}>
+              <Row field="auth/provider" label={T("Provider")}>
                 <TextField value={auth.provider ?? ""} onCommit={(value) => setAuth((next) => (next.provider = optional(value)))} mono />
               </Row>
               <div className="form-row">
                 <span />
                 <span className="warning-text">
-                  {T("Custom providers are classes in a Unity project and run only in the Unity editor. Here, use \"command\" or build the snapshot with the CLI --offline option.")}
+                  {T("Custom providers are classes in a Unity project and run only in the Unity editor. Here, use a Google account, a service account, or an access token, or build the snapshot with the CLI --offline option.")}
                 </span>
               </div>
             </>
@@ -843,7 +800,7 @@ function SourceCard({
             </div>
           )}
           {!folder && (
-            <Row label={T("Tabs")} help={T("Optional. Name:gid pairs, e.g. Item:0, Monster:123456. Empty reads every tab.")}>
+            <Row field="sheets" label={T("Tabs")} help={T("Optional. Name:gid pairs, e.g. Item:0, Monster:123456. Empty reads every tab.")}>
               <TextField
                 value={formatTabs(source.sheets)}
                 onCommit={(value) => {
@@ -858,7 +815,7 @@ function SourceCard({
               />
             </Row>
           )}
-          <Row
+          <Row field="snapshot"
             label={T("Snapshot folder")}
             help={
               folder

@@ -60,6 +60,7 @@ sidebar:
 
 | 항목 | 쓰는 종류 | 설명 |
 | --- | --- | --- |
+| `id` | 모두 | 상속 오버라이드에서 소스를 연결하는 선택적 고정 ID. 소스 목록 안에서 중복될 수 없습니다. UI가 필요할 때 자동 생성합니다. |
 | `type` | 모두 | `xlsx`, `csv`, `google`, `googleFolder` 중 하나 |
 | `path` | `xlsx`, `csv` | 파일 또는 폴더의 경로 |
 | `spreadsheetId` | `google` | 스프레드시트 URL의 `/d/` 뒤에 있는 id |
@@ -78,6 +79,7 @@ sidebar:
 | `serviceAccount` | 서비스 계정 | `keyFile`(JSON 키 파일의 경로) |
 | `accessToken` | 액세스 토큰 | `accessTokenEnv`(토큰이 든 환경 변수의 이름) |
 | `command` | 명령 실행 | `command`(자격 증명을 출력하는 명령) |
+| `oauth` | 구글 계정 | `oauthClient`(Desktop OAuth 클라이언트 JSON) 또는 `oauthClientFile`(그 파일의 경로), `oauthWriteAccess`(push용 쓰기 권한 요청). 로그인은 소스 카드의 **구글 로그인**에서 하고, 토큰은 이 컴퓨터의 보안 저장소에 둡니다. |
 | `custom` | 커스텀 프로바이더 | `provider`(C# 클래스의 이름). Unity 에디터 전용 |
 
 `apiKey`에 키를 직접 적으면 `holysheet.json`에 그대로 저장되어 저장소에 올라갑니다. `apiKeyEnv`를 권합니다.
@@ -101,13 +103,33 @@ sidebar:
 }
 ```
 
-- 프로필이 가진 섹션은 맨 위의 같은 섹션을 통째로 대신합니다. 항목 하나씩 합치지 않습니다. 위 예의 `output`에는 `schema`가 없으므로 `schema`는 맨 위 값이 아니라 기본값(`true`)입니다. `sources`도 마찬가지여서 `auth`와 `snapshot`을 프로필 안에 다시 적습니다.
+- `inherits`가 없는 프로필이 가진 섹션은 맨 위의 같은 섹션을 통째로 대신합니다. 항목 하나씩 합치지 않습니다. 위 예의 `output`에는 `schema`가 없으므로 `schema`는 맨 위 값이 아니라 기본값(`true`)입니다. `sources`도 마찬가지여서 `auth`와 `snapshot`을 프로필 안에 다시 적습니다.
 - 프로필이 적지 않은 섹션은 맨 위 값을 그대로 읽습니다. `sources`만 적은 프로필은 맨 위 `output`을 따릅니다.
 - 맨 위 설정은 `Default` 프로필입니다. 다른 프로필에 `Default`라는 이름은 쓸 수 없습니다(대소문자 구분 없음).
 - 프로필 이름에는 글자, 숫자, `-`, `_`, `.`만 씁니다.
 - 프로필이 읽는 설정에 소스가 하나 이상 있어야 합니다. `sources`를 적지 않으면 맨 위 `sources`를 읽고, `"sources": []`이면 소스가 없어 빌드가 멈춥니다.
 - 읽을 수 없는 섹션(없는 소스 종류, 모양이 틀린 섹션)이 있는 프로필을 고르면 프로필 이름을 알리며 멈춥니다. 프로필을 고르지 않은 실행도 소스가 없는 프로필처럼 오류로 알리고, 다른 프로필을 고른 실행은 영향을 받지 않습니다.
 - `--profile` 옵션, 환경 변수 `HOLYSHEET_PROFILE`, 로컬 프로필 파일이 `profile`보다 먼저입니다. [어떤 프로필을 읽는지](../../tools/profiles/#어떤-프로필을-읽는지)
+
+### inherits, sourceOverrides
+
+`inherits`가 있는 프로필은 부모의 최종 설정에 직접 지정한 필드만 병합합니다. `inherits`가 없는 기존 프로필의 동작은 유지됩니다.
+
+| 항목 | 값 | 설명 |
+| --- | --- | --- |
+| `inherits` | `{ "scope": "default" }` | 맨 위 설정 상속 |
+| `inherits` | `{ "scope": "shared", "name": "Dev" }` | `holysheet.json`에 정의된 Dev 상속 |
+| `inherits` | `{ "scope": "local", "name": "Mine" }` | 로컬 프로필 상속. 자식도 로컬이어야 함 |
+| `sourceOverrides` | `{ "소스 ID": { "spreadsheetId": "COPY_ID" } }` | 부모 소스에서 지정한 필드만 변경 |
+
+- 필드 누락은 상속입니다. 명시적 `null`은 부모 값을 비우며, 해당 설정 파서의 기본값을 적용합니다.
+- `false`, 빈 문자열, 빈 배열도 명시적으로 지정한 값입니다. 배열은 전체 교체합니다.
+- `sources`는 목록 전체를 교체합니다. `sourceOverrides`와 동시에 지정할 수 없습니다.
+- `sourceOverrides`에서는 소스의 `id`와 `type`을 변경할 수 없습니다. 인증 종류(`auth.type`)를 바꾸면 인증 객체를 교체합니다.
+- 부모는 하나이며 다단계 상속을 지원합니다. 순환·없는 부모·없는 소스 ID는 오류입니다.
+- 공유 프로필은 로컬 프로필을 부모로 지정할 수 없습니다. 같은 이름이 있어도 `scope`가 부모의 저장 위치를 고정합니다.
+
+[상속 프로필 만들기와 설정 예](../../tools/profiles/#다른-프로필-상속하기)
 
 ### 로컬 프로필 파일
 
